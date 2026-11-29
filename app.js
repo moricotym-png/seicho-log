@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 60; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 61; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -4535,6 +4535,7 @@ function renderBiz(v) {
     ${labWeekHTML()}
     ${bigCasesHTML()}`;
   $('#big-add', v).onclick = () => openBigCase(null);
+  $('#plan-base', v).onclick = openPlanBase;
   $('#lab-names', v).onclick = openLabNames;
   $('#lo-new', v).onclick = () => openLabOrder(null);
   $$('[data-lo-open]', v).forEach((el) => (el.onclick = () => openLabOrder(el.dataset.loOpen)));
@@ -5227,18 +5228,70 @@ function bigCasesHTML() {
     ${regenStatsHTML()}
     ${phaseStatsHTML()}
     <button class="btn sub wide" id="big-add" style="margin-top:8px">＋ 大型症例を追加</button>
+    <button class="btn ghost wide" id="plan-base" style="margin-top:8px">治療計画のベースを見る・書き足す</button>
     ${S.bigcases.some((c) => c.status === 'done') ? '<button class="btn ghost wide" id="big-ask" style="margin-top:8px">完了した症例のふりかえりをClaudeに頼む文章をコピー</button>' : ''}
   </div>`;
 }
 
-function bigAskPrompt() {
-  const rows = S.bigcases
-    .filter((c) => c.status === 'done')
-    .map((c) => {
+// 治療計画のベース（ADI大阪2026 二宮先生の講演から）。Claudeに頼む文章の頭に付ける。設定で書き直せる。
+const PLAN_BASE_DEFAULT = `【治療目標（計画書の最初に書く）】
+0 患者の要望に配慮する／1 咀嚼系のすべての構造に疾患がない／2 健康な歯周組織を維持できる／3 顎関節が安定している／4 咬合が安定している／5 健康な歯を維持できる／6 口腔機能が快適／7 望ましい審美性／8 患者の年齢・背景・時間（治療期間）を考慮する／9 生体の組織をなるべく保全する。0・8・9を特に重視。きれいな修復物も、顎関節・筋肉・歯・気道との調和がなければ壊れる。
+
+【計画を立てる順番】
+1 原因の診断（摩耗なら 異常機能／機能＝咀嚼運動の幅が狭い／修飾因子＝睡眠時無呼吸・酸蝕・逆流性食道炎・薬）
+2 既往歴
+3 顎関節をPiper分類で評価（1・2=低、3A/3B=中、4A/4B/5A/5B=高リスク）。「前歯がすり減っている＝顎関節が悪い」は思い込み
+4 下顎位はReference Positionで採得。RPでの早期接触は最遠心の歯に多い。気づかず削ると、変化なし／即時に変化（クリアランス消失）／遅れて変化（咬合干渉）
+5 VDOを上げるか、矯正（アンカースクリュー）で圧下してスペースを作るか
+6 咬合平面は咬筋の向きと直交するか
+7 歯の大きさ（補綴）と位置（矯正）を分けて考える
+8 削る量を最小にする補綴（オンレー、ベニア、接着ブリッジ、垂直形成）
+
+【前歯】切縁の位置から決める（ワックスアップ→モックアップ試適）。唇側に足してエナメル質を残す。中切歯の幅/長さ比の目安約80%。歯間乳頭の理想4〜5mm、足りなければ矯正的挺出。作れる乳頭の高さ：歯–歯5／歯–ポンティック6.5／ポンティック同士6／歯–インプラント4.5／インプラント–ポンティック5.5／インプラント同士3.5mm。ガミースマイルは原因を鑑別してから（上唇の長さ 女20〜22・男22〜24mm、動き6〜8mm）。
+【矯正・インプラント】LOT・IPR・圧下・挺出を補綴の前準備に。若い人の前歯インプラントは成人後の顎顔面成長でずれる可能性。側切歯1本欠損は片側リテーナーの接着ブリッジも選択肢（10年生存率 片側94.4%・両側67.3%）。連結部 ジルコニア5mm²／二ケイ酸リチウム12mm²以上。
+【垂直形成】フィニッシュラインを作らず、マージンの深さは技工士が決める。高齢者・歯肉退縮・歯頸線不揃い・根管治療歯に。形成後の付着の治癒に約40日。
+
+【計画に必ず書くこと】段階ごとの期間の見通し（診断／歯周・根管／矯正／プロビ／最終補綴）、VDOを変えるかと理由、顎関節のPiperステージとリスク、削る量を減らす工夫。`;
+const planBase = () => (S.settings.planBase || PLAN_BASE_DEFAULT).trim();
+const planBaseBlock = () => `■ 治療計画の前提（この考え方に沿って答えてください。外れる場合は理由も）\n${planBase()}\n\n`;
+function caseAskPrompt(c) {
+  return `${planBaseBlock()}歯科医院の院長です。次の症例の治療計画を一緒に考えてください。患者さんが特定できる情報は含めていません。
+
+■ この症例
+${bigRow(c)}
+
+■ お願い
+- 上の前提の「治療目標」と「計画を立てる順番」に沿って、診断で足りない情報と、治療の段階・順番を
+- 段階ごとの回数と期間の見通し（全体の期間も）
+- VDOを変えるべきか、顎関節で気をつけること
+- 削る量を減らす工夫と、代わりの選択肢（費用や期間が違う案があれば2〜3案）
+- 患者さんへの説明で伝えるべきリスク`;
+}
+function openPlanBase() {
+  const sheet = openSheet('治療計画のベース', `
+    <p class="muted">Claudeに頼む文章の頭に、毎回この内容が付きます。学んだことが増えたら書き足してください。</p>
+    <textarea id="pb-text" style="min-height:360px">${esc(planBase())}</textarea>
+    <div class="row" style="margin-top:8px"><button class="btn grow" id="pb-save">保存</button><button class="btn ghost" id="pb-reset">最初の内容に戻す</button></div>`);
+  $('#pb-save', sheet).onclick = () => {
+    const t = $('#pb-text', sheet).value.trim();
+    S.settings.planBase = t && t !== PLAN_BASE_DEFAULT.trim() ? t : '';
+    save('settings');
+    closeSheet();
+    toast('保存しました');
+  };
+  $('#pb-reset', sheet).onclick = () => {
+    if (!confirm('最初の内容（ADI大阪2026のまとめ）に戻しますか？')) return;
+    $('#pb-text', sheet).value = PLAN_BASE_DEFAULT;
+  };
+}
+
+function bigRow(c) {
       const x = bigCalc(c);
       return `${c.kind}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${(m.mats || []).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
-    });
-  return `歯科医院の院長です。50万円以上の自費の大型症例（全顎矯正・インプラント・フルマウス・歯周組織再生療法）の収支をふりかえりたいです。患者さんが特定できる情報は含めていません。
+}
+function bigAskPrompt() {
+  const rows = S.bigcases.filter((c) => c.status === 'done').map(bigRow);
+  return `${planBaseBlock()}歯科医院の院長です。50万円以上の自費の大型症例（全顎矯正・インプラント・フルマウス・歯周組織再生療法）の収支をふりかえりたいです。患者さんが特定できる情報は含めていません。
 
 ■ お願い
 - 種類ごとに、利益率と、見通しと実際の差（回数・期間）の傾向を読み取ってください
@@ -5333,6 +5386,7 @@ function openBigCase(id) {
       <div class="card good" id="bg-calc">${bigCalcHTML(x)}
       </div>
       <label class="field"><span class="row" style="justify-content:space-between">ふりかえり（うまくいった点・次の見積もりに生かすこと） ${voiceBtn('bg-rev')}</span><textarea id="bg-rev">${esc(c.review || '')}</textarea></label>
+      <button type="button" class="btn sub wide" id="bg-plan" style="margin-bottom:8px">この症例の治療計画をClaudeに相談（文章をコピー）</button>
       <div class="row"><button class="btn grow" id="bg-save">保存</button>${existing ? '<button class="btn ghost" id="bg-del">削除</button>' : ''}</div>`);
     const sync = () => {
       c.kind = picked(sheet, 'bgkind') || c.kind;
@@ -5395,6 +5449,15 @@ function openBigCase(id) {
       $('.sheet').scrollTop = top;
     };
     bindChoices(sheet, 'bgkind', () => {});
+    $('#bg-plan', sheet).onclick = async () => {
+      sync();
+      try {
+        await navigator.clipboard.writeText(caseAskPrompt(c));
+        toast('コピーしました。Claudeのアプリ（治療計画のプロジェクト）に貼り付けてください', 4500);
+      } catch {
+        toast('自動でコピーできませんでした', 3000);
+      }
+    };
     bindPhotoBlock(sheet, c.id, c.photos || [], (list) => {
       sync();
       c.photos = list;
