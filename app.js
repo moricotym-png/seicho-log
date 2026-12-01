@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 62; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 63; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2723,7 +2723,7 @@ function labStats(list) {
     n: done.length,
     toStart: avg(done.map((j) => daysBetween(j.ordered, j.started))),
     toFinish: avg(done.map((j) => daysBetween(j.ordered, j.finished))),
-    work: avg(done.map(labMinutes).filter(Boolean)),
+    toDone: avg(done.filter((j) => j.started).map((j) => daysBetween(j.started, j.finished))),
     late: done.filter((j) => daysBetween(j.ordered, j.started) >= LAB_LATE).length,
   };
 }
@@ -2776,11 +2776,11 @@ function renderLab(v) {
     const due = j.due ? `・使う日 ${jpDate(j.due)}${j.due < t ? '（過ぎています）' : j.due === t ? '（今日）' : ''}` : '';
     let right;
     if (j.finished) right = `${daysBetween(j.ordered, j.finished)}日で完成`;
-    else if (j.started) right = `${stepsDone}/${j.steps.length} 工程`;
+    else if (j.started) right = `着手から${daysBetween(j.started, t)}日`;
     else right = `<span style="color:${age >= LAB_LATE ? 'var(--warn)' : 'inherit'};font-weight:700">受注から${age}日</span>`;
     const sub = j.finished
-      ? `着手まで${daysBetween(j.ordered, j.started)}日・作業${secLabel(jobSec(j))}${j.record ? ' 🏆' : ''}`
-      : `${jpDate(j.ordered)}受注${due}${jobSec(j) ? `・作業${secLabel(jobSec(j))}` : ''}`;
+      ? `受注→着手 ${daysBetween(j.ordered, j.started)}日・着手→完成 ${daysBetween(j.started, j.finished)}日`
+      : `${jpDate(j.ordered)}受注${due}${j.started ? `・${jpDate(j.started)}着手` : ''}`;
     return `<div class="list-item" data-job="${j.id}"><div class="row" style="justify-content:space-between"><b>${j.group ? '🔗 ' : ''}${esc(labTypeName(j))}${j.mark ? ` <span class="muted">${esc(j.mark)}</span>` : ''}</b><span class="small">${right}</span></div>
       <div class="meta">${sub}</div></div>`;
   };
@@ -2802,7 +2802,7 @@ function renderLab(v) {
       <div class="stats">
         <div class="stat"><div class="v">${st.toStart ?? '-'}日</div><div class="l">受注から着手まで（平均）</div></div>
         <div class="stat"><div class="v">${st.toFinish ?? '-'}日</div><div class="l">受注から完成まで（平均）</div></div>
-        <div class="stat"><div class="v">${st.work != null ? minutesLabel(Math.round(st.work)) : '-'}</div><div class="l">作業時間（平均）</div></div>
+        <div class="stat"><div class="v">${st.toDone ?? '-'}日</div><div class="l">着手から完成まで（平均）</div></div>
         <div class="stat"><div class="v">${st.late}件</div><div class="l">${LAB_LATE}日以上 先送りした</div></div>
       </div>
     </div>
@@ -2848,14 +2848,16 @@ function labMonthlyHTML() {
   const years = [...new Set(done.map((j) => j.finished.slice(0, 4)))].sort().reverse();
   const yrow = (y) => {
     const list = done.filter((j) => j.finished.startsWith(y));
-    const min = list.reduce((a, j) => a + labMinutes(j), 0);
+    const spans = list.filter((j) => j.started).map((j) => daysBetween(j.started, j.finished));
+    const avgSpan = spans.length ? Math.round((spans.reduce((a, b) => a + b, 0) / spans.length) * 10) / 10 : null;
     const by = {};
     for (const j of list) by[labTypeName(j)] = (by[labTypeName(j)] || 0) + 1;
     const mCount = y === t.slice(0, 4) ? Number(t.slice(5, 7)) : 12;
-    return `<tr><td>${y}年</td><td>${list.length}件</td><td>${Math.round((list.length / mCount) * 10) / 10}件</td><td>${min ? minutesLabel(min) : '-'}</td></tr>
+    return `<tr><td>${y}年</td><td>${list.length}件</td><td>${Math.round((list.length / mCount) * 10) / 10}件</td><td>${avgSpan ?? '-'}日</td></tr>
       <tr><td colspan="4" class="small muted" style="padding-top:0">${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}`).join('・')}</td></tr>`;
   };
-  const totalMin = done.reduce((a, j) => a + labMinutes(j), 0);
+  const allSpans = done.filter((j) => j.started).map((j) => daysBetween(j.started, j.finished));
+  const allAvg = allSpans.length ? Math.round((allSpans.reduce((a, b) => a + b, 0) / allSpans.length) * 10) / 10 : null;
   const first = done.map((j) => j.finished).sort()[0];
   return `<div class="card">
     <h2>月ごとの完成件数</h2>
@@ -2863,10 +2865,10 @@ function labMonthlyHTML() {
       .map((m, i) => `<div class="dbar${m === t.slice(0, 7) ? ' today' : ''}"><span class="n">${per[i] || ''}</span><i style="height:${(per[i] / max) * 70}px"></i><span class="d">${Number(m.slice(5))}月</span></div>`)
       .join('')}</div>
     <h3>年ごとの集計</h3>
-    <table class="biz-t"><tr><th>年</th><th>完成</th><th>月平均</th><th>作業時間</th></tr>${years.map(yrow).join('')}</table>
+    <table class="biz-t"><tr><th>年</th><th>完成</th><th>月平均</th><th>着手→完成</th></tr>${years.map(yrow).join('')}</table>
     <div class="stats" style="grid-template-columns:repeat(2,1fr);margin-top:10px">
       <div class="stat"><div class="v">${done.length}件</div><div class="l">累計の完成（${jpDate(first)}から）</div></div>
-      <div class="stat"><div class="v">${totalMin ? minutesLabel(totalMin) : '-'}</div><div class="l">累計の作業時間</div></div>
+      <div class="stat"><div class="v">${allAvg ?? '-'}日</div><div class="l">着手から完成まで（これまでの平均）</div></div>
     </div>
   </div>`;
 }
@@ -2879,10 +2881,10 @@ function labTypeTable() {
   const td = 'style="text-align:center;padding:4px 2px"';
   return `<div class="card"><h2>種類ごとの平均（これまで）</h2>
     <table style="width:100%;font-size:13px;border-collapse:collapse">
-      <tr class="muted"><td></td><td ${td}>件数</td><td ${td}>着手まで</td><td ${td}>作業</td><td ${td}>完成まで</td></tr>
+      <tr class="muted"><td></td><td ${td}>件数</td><td ${td}>着手まで</td><td ${td}>着手→完成</td><td ${td}>受注→完成</td></tr>
       ${rows
         .map(
-          ([n, s]) => `<tr style="border-top:1px solid var(--line)"><td style="padding:6px 0">${esc(n)}</td><td ${td}>${s.n}</td><td ${td}>${s.toStart}日</td><td ${td}>${s.work != null ? minutesLabel(Math.round(s.work)) : '-'}</td><td ${td}>${s.toFinish}日</td></tr>`
+          ([n, s]) => `<tr style="border-top:1px solid var(--line)"><td style="padding:6px 0">${esc(n)}</td><td ${td}>${s.n}</td><td ${td}>${s.toStart}日</td><td ${td}>${s.toDone ?? '-'}日</td><td ${td}>${s.toFinish}日</td></tr>`
         )
         .join('')}
     </table></div>`;
@@ -2972,16 +2974,17 @@ function openLabJob(id) {
         isNew
           ? ''
           : `<div class="card">
-        <h2>⏱ 工程ごとのタイム</h2>
-        ${j.steps.map(stepRow).join('')}
-        <div class="row" style="justify-content:space-between;margin-top:10px"><b>合計</b><span>${j.running ? tickHTML(j, jobSec(j)) : `<span class="mono">${fmtSec(jobSec(j))}</span>`} <span class="muted small">${bestAll ? `ベスト ${fmtSec(bestAll.sec)}` : ''}</span></span></div>
-        <p class="muted">アプリを閉じても計測は続きます。</p>
-        <div class="row"><span class="small">計り忘れたとき：</span>${[10, 15, 30, 60].map((m) => `<button type="button" class="btn ghost sm" data-addmin="${m}">＋${m}分</button>`).join('')}</div>
-        <p class="muted" style="margin:4px 0 0">あとから足した時間は合計には入りますが、自己ベストの比べっこには入りません。</p>
+        <h2>着手と完成</h2>
+        <div class="row">
+          <label class="field grow"><span>着手日</span><input type="date" id="l-start" value="${esc(j.started || '')}"></label>
+          <label class="field grow"><span>完成日</span><input type="date" id="l-fin" value="${esc(j.finished || '')}"></label>
+        </div>
+        ${!j.started ? '<button type="button" class="btn sub wide" id="l-startnow">今日着手した</button>' : ''}
+        <p class="muted" style="margin:6px 0 0">作業時間は計らず、日付だけで「何日かかったか」を記録します。</p>
       </div>
       <p class="small">${
         j.finished
-          ? `受注から着手まで${daysBetween(j.ordered, j.started)}日、完成まで${daysBetween(j.ordered, j.finished)}日でした。`
+          ? `受注から着手まで${daysBetween(j.ordered, j.started)}日、着手から完成まで${daysBetween(j.started, j.finished)}日（受注から${daysBetween(j.ordered, j.finished)}日）でした。`
           : j.started
             ? `${jpDate(j.started)}に着手（受注から${daysBetween(j.ordered, j.started)}日）`
             : `受注から${daysBetween(j.ordered, t)}日、まだ着手していません。`
@@ -2990,7 +2993,7 @@ function openLabJob(id) {
       <label class="field"><span class="row" style="justify-content:space-between">メモ ${voiceBtn('l-note')}</span><textarea id="l-note">${esc(j.note)}</textarea></label>
       <div class="row">
         <button class="btn grow" id="l-save">${isNew ? '記録' : '保存'}</button>
-        ${isNew ? '<button class="btn sub" id="l-now">記録してすぐ始める</button>' : j.finished ? '<button class="btn sub" id="l-reopen">完成を取り消す</button>' : '<button class="btn sub" id="l-done">完成！</button>'}
+        ${isNew ? '<button class="btn sub" id="l-now">記録して今日着手</button>' : j.finished ? '<button class="btn sub" id="l-reopen">完成を取り消す</button>' : '<button class="btn sub" id="l-done">完成！</button>'}
         ${isNew ? '' : '<button class="btn ghost" id="l-del">削除</button>'}
       </div>`);
 
@@ -3016,6 +3019,19 @@ function openLabJob(id) {
       j.due = $('#l-due', sheet).value;
       j.mark = $('#l-mark', sheet).value;
       j.note = $('#l-note', sheet).value;
+      if ($('#l-start', sheet)) {
+        const st = $('#l-start', sheet).value;
+        const fi = $('#l-fin', sheet).value;
+        j.started = st || (fi ? fi : null);
+        if (fi && !j.finished) {
+          j.steps.forEach((x) => {
+            x.done = true;
+            x.doneAt = x.doneAt || fi;
+          });
+        }
+        j.finished = fi || null;
+        if (j.finished && j.started && j.finished < j.started) j.started = j.finished;
+      }
     };
     const commit = () => {
       sync();
@@ -3097,9 +3113,18 @@ function openLabJob(id) {
     $('#l-now', sheet)?.addEventListener('click', () => {
       if (!readMulti(sheet, 'ltypes').length) return toast('種類を選んでください');
       commit();
-      startLabTimer(j, 0);
+      // 同時製作のものも含めて、今日着手にする
+      for (const x of S.labs.filter((y) => y === j || (j.group && y.group === j.group))) if (!x.started) x.started = today();
+      save('labs');
       closeSheet();
+      toast('今日着手として記録しました');
       render();
+    });
+    $('#l-startnow', sheet)?.addEventListener('click', () => {
+      commit();
+      j.started = today();
+      save('labs');
+      redraw();
     });
     $('#l-done', sheet)?.addEventListener('click', () => {
       commit();
