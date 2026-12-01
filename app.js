@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 61; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 62; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2806,6 +2806,7 @@ function renderLab(v) {
         <div class="stat"><div class="v">${st.late}件</div><div class="l">${LAB_LATE}日以上 先送りした</div></div>
       </div>
     </div>
+    ${labMonthlyHTML()}
     ${recordsHTML()}
     ${labTypeTable()}
     <div class="card"><h2>完成した技工 <button class="btn ghost sm" data-types>種類を編集</button></h2>${done.slice(0, 20).map(jobRow).join('') || '<p class="muted">まだありません。</p>'}</div>`;
@@ -2832,6 +2833,44 @@ function recordsHTML() {
 }
 
 // 種類ごとの平均（これまでの完成分すべて）
+// 月ごとの完成件数（直近12か月の棒）と、年ごとの集計・累計
+function labMonthlyHTML() {
+  const done = S.labs.filter((j) => j.finished);
+  if (!done.length) return '';
+  const t = today();
+  const months = [...Array(12)].map((_, i) => {
+    const d = parseYmd(t.slice(0, 8) + '01');
+    d.setMonth(d.getMonth() - (11 - i));
+    return ymd(d).slice(0, 7);
+  });
+  const per = months.map((m) => done.filter((j) => monthKey(j.finished) === m).length);
+  const max = Math.max(1, ...per);
+  const years = [...new Set(done.map((j) => j.finished.slice(0, 4)))].sort().reverse();
+  const yrow = (y) => {
+    const list = done.filter((j) => j.finished.startsWith(y));
+    const min = list.reduce((a, j) => a + labMinutes(j), 0);
+    const by = {};
+    for (const j of list) by[labTypeName(j)] = (by[labTypeName(j)] || 0) + 1;
+    const mCount = y === t.slice(0, 4) ? Number(t.slice(5, 7)) : 12;
+    return `<tr><td>${y}年</td><td>${list.length}件</td><td>${Math.round((list.length / mCount) * 10) / 10}件</td><td>${min ? minutesLabel(min) : '-'}</td></tr>
+      <tr><td colspan="4" class="small muted" style="padding-top:0">${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}`).join('・')}</td></tr>`;
+  };
+  const totalMin = done.reduce((a, j) => a + labMinutes(j), 0);
+  const first = done.map((j) => j.finished).sort()[0];
+  return `<div class="card">
+    <h2>月ごとの完成件数</h2>
+    <div class="dbars" style="grid-template-columns:repeat(12,1fr)">${months
+      .map((m, i) => `<div class="dbar${m === t.slice(0, 7) ? ' today' : ''}"><span class="n">${per[i] || ''}</span><i style="height:${(per[i] / max) * 70}px"></i><span class="d">${Number(m.slice(5))}月</span></div>`)
+      .join('')}</div>
+    <h3>年ごとの集計</h3>
+    <table class="biz-t"><tr><th>年</th><th>完成</th><th>月平均</th><th>作業時間</th></tr>${years.map(yrow).join('')}</table>
+    <div class="stats" style="grid-template-columns:repeat(2,1fr);margin-top:10px">
+      <div class="stat"><div class="v">${done.length}件</div><div class="l">累計の完成（${jpDate(first)}から）</div></div>
+      <div class="stat"><div class="v">${totalMin ? minutesLabel(totalMin) : '-'}</div><div class="l">累計の作業時間</div></div>
+    </div>
+  </div>`;
+}
+
 function labTypeTable() {
   const rows = S.labTypes
     .map((t) => [t.name, labStats(S.labs.filter((j) => j.finished && j.typeId === t.id))])
