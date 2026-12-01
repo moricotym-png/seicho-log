@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 63; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 64; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -78,6 +78,8 @@ const DEFAULTS = {
     { id: 'l3', name: 'サージカルステント', steps: ['設計', 'プリント', '仕上げ'] },
     { id: 'l4', name: 'インハウススプリント', steps: ['設計', 'プリント', '仕上げ'] },
     { id: 'l5', name: 'コンサル用の資料作り', steps: ['写真・資料の準備', '資料作成', '見直し'] },
+    { id: 'l6', name: 'インジェクションテクニックのトレー', steps: ['ワックスアップ', 'トレー作製', '注入口・仕上げ'] },
+    { id: 'l7', name: 'モックアップ用の模型', steps: ['ワックスアップ・デザイン', 'プリント', '仕上げ'] },
   ],
   cases: [],
   notes: [],
@@ -6215,6 +6217,14 @@ window.addEventListener('unhandledrejection', (e) => showError('処理', e.reaso
     save('settings');
   }
   // 院内技工の種類に「コンサル用の資料作り」を足す（すでに使っている人にも1回だけ）
+  // 院内技工の種類に「インジェクションテクニックのトレー」「モックアップ用の模型」を足す（1回だけ）
+  if (!S.settings.injectSeeded) {
+    if (!S.labTypes.some((t) => t.name === 'インジェクションテクニックのトレー')) S.labTypes.push({ id: 'l6', name: 'インジェクションテクニックのトレー', steps: ['ワックスアップ', 'トレー作製', '注入口・仕上げ'] });
+    if (!S.labTypes.some((t) => t.name === 'モックアップ用の模型')) S.labTypes.push({ id: 'l7', name: 'モックアップ用の模型', steps: ['ワックスアップ・デザイン', 'プリント', '仕上げ'] });
+    S.settings.injectSeeded = true;
+    save('labTypes');
+    save('settings');
+  }
   if (!S.settings.consultDocSeeded) {
     if (!S.labTypes.some((t) => t.name === 'コンサル用の資料作り')) S.labTypes.push({ id: 'l5', name: 'コンサル用の資料作り', steps: ['写真・資料の準備', '資料作成', '見直し'] });
     S.settings.consultDocSeeded = true;
