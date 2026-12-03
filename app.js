@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 65; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 66; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -1859,6 +1859,7 @@ function renderReview(v) {
         <div class="stat"><div class="v">${minutesLabel(readingMinutes(ws, we))}</div><div class="l">読書</div></div>
         <div class="stat"><div class="v">${drinksWeek.length}回</div><div class="l">飲み会（${drinksWeek.reduce((a, x) => a + totalCups(x), 0)}杯）</div></div>
         <div class="stat"><div class="v">${avgWake}</div><div class="l">平均の起きた時刻</div></div>
+        <div class="stat"><div class="v">${hLabel(avgOf(days.map(sleepMin).filter((x) => x != null)))}</div><div class="l">平均の睡眠時間</div></div>
         <div class="stat"><div class="v">${savingCount}回</div><div class="l">節約できた行動</div></div>
         <div class="stat"><div class="v">${lots}日</div><div class="l">だらだら多めの日</div></div>
         <div class="stat"><div class="v">${urges}回</div><div class="l">YouTubeをがまん</div></div>
@@ -1869,6 +1870,7 @@ function renderReview(v) {
       </div>
     </div>
     ${weekWorkHTML(ws, we)}
+    ${sleepCardHTML()}
     ${afterDrinkHTML()}`;
   $$('[data-wk]', v).forEach((b) =>
     b.addEventListener('click', () => {
@@ -1876,6 +1878,82 @@ function renderReview(v) {
       render();
     })
   );
+}
+
+/* ---------- 睡眠：寝た時刻と起きた時刻から ---------- */
+// その日の記録の「寝た時刻」は前の晩、「起きた時刻」はその朝。日付をまたぐ分は24時間足す。
+const hm = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+function sleepMin(d) {
+  const r = S.days[d];
+  if (!r?.bed || !r?.wake) return null;
+  const m = (hm(r.wake) - hm(r.bed) + 1440) % 1440;
+  return m >= 60 && m <= 16 * 60 ? m : null;
+}
+const hLabel = (m) => (m == null ? '-' : `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}`);
+const avgOf = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null);
+const clockAvg = (list, night) => {
+  // 寝た時刻は昼12時より前を翌日扱いにして平均する
+  const ms = list.map((t) => hm(t) + (night && hm(t) < 720 ? 1440 : 0));
+  const a = avgOf(ms);
+  return a == null ? '-' : `${Math.floor((a % 1440) / 60)}:${String(a % 60).padStart(2, '0')}`;
+};
+const SLEEP_GOAL = 7 * 60;
+function sleepCardHTML() {
+  const t = today();
+  const days = [...Array(14)].map((_, i) => addDays(t, i - 13));
+  const per = days.map(sleepMin);
+  const last = (n) => [...Array(n)].map((_, i) => addDays(t, -i)).map(sleepMin).filter((x) => x != null);
+  const d30 = [...Array(30)].map((_, i) => addDays(t, -i));
+  const l7 = last(7);
+  const l30 = last(30);
+  if (!l30.length && !per.some((x) => x != null)) {
+    return `<div class="card"><h2>睡眠</h2><p class="muted">「今日」の画面の「寝た時刻」「起きた時刻」を入れると、ここに睡眠時間のグラフが出ます。</p></div>`;
+  }
+  const max = Math.max(9 * 60, ...per.filter((x) => x != null));
+  const goalPx = (SLEEP_GOAL / max) * 80;
+  // 月ごとの平均（直近6か月）
+  const ms = t.slice(0, 8) + '01';
+  const months = [...Array(6)].map((_, i) => {
+    const d = parseYmd(ms);
+    d.setMonth(d.getMonth() - (5 - i));
+    return ymd(d).slice(0, 7);
+  });
+  const perMonth = months.map((m) => {
+    const vals = Object.keys(S.days).filter((d) => monthKey(d) === m).map(sleepMin).filter((x) => x != null);
+    return { m, avg: avgOf(vals), n: vals.length, short: vals.filter((x) => x < 360).length };
+  });
+  const maxM = Math.max(9 * 60, ...perMonth.map((x) => x.avg || 0));
+  const beds = d30.map((d) => S.days[d]?.bed).filter(Boolean);
+  const wakes = d30.map((d) => S.days[d]?.wake).filter(Boolean);
+  return `<div class="card">
+    <h2>睡眠</h2>
+    <div class="stats">
+      <div class="stat"><div class="v">${hLabel(avgOf(l7))}</div><div class="l">直近7日の平均</div></div>
+      <div class="stat"><div class="v">${hLabel(avgOf(l30))}</div><div class="l">直近30日の平均（${l30.length}日分）</div></div>
+      <div class="stat"><div class="v" style="color:${l30.filter((x) => x < 360).length ? 'var(--warn)' : 'inherit'}">${l30.filter((x) => x < 360).length}日</div><div class="l">6時間未満（30日）</div></div>
+      <div class="stat"><div class="v">${l30.filter((x) => x >= SLEEP_GOAL).length}日</div><div class="l">7時間以上（30日）</div></div>
+      <div class="stat"><div class="v">${clockAvg(beds, true)}</div><div class="l">平均の寝た時刻</div></div>
+      <div class="stat"><div class="v">${clockAvg(wakes, false)}</div><div class="l">平均の起きた時刻</div></div>
+    </div>
+    <h3>この2週間（時間）</h3>
+    <div style="position:relative">
+      <div class="dbars" style="height:110px">${days
+        .map((d, i) => {
+          const m = per[i];
+          return `<div class="dbar${d === t ? ' today' : ''}"><span class="n">${m == null ? '' : Math.round((m / 60) * 10) / 10}</span><i style="height:${m == null ? 0 : (m / max) * 80}px;${m != null && m < 360 ? 'background:var(--warn)' : ''}"></i><span class="d">${Number(d.slice(8))}</span></div>`;
+        })
+        .join('')}</div>
+      <div style="position:absolute;left:0;right:0;bottom:${goalPx + 16}px;border-top:1px dashed var(--muted)"></div>
+    </div>
+    <p class="muted" style="margin:4px 0 0">点線は7時間。6時間未満の日はオレンジ。月ごとの「短」は6時間未満の日数。</p>
+    <h3>月ごとの平均</h3>
+    ${perMonth
+      .map(
+        (x) => `<div class="row small" style="margin:3px 0"><span style="width:44px">${Number(x.m.slice(5))}月</span>
+        <div class="meter grow" style="margin:0"><i style="width:${x.avg ? (x.avg / maxM) * 100 : 0}%"></i></div><span style="width:150px;text-align:right;white-space:nowrap">${x.avg ? hLabel(x.avg) : '-'}${x.short ? ` <span class="muted">短${x.short}日</span>` : ''}</span></div>`
+      )
+      .join('')}
+  </div>`;
 }
 
 // 振り返り：その週の院内技工と雑務
@@ -1946,7 +2024,8 @@ function afterDrinkHTML() {
     const avg = works.length ? works.reduce((a, b) => a + b, 0) / works.length : null;
     const lotsRate = Math.round((list.filter((d) => S.days[d].dawdle === 'lots').length / list.length) * 100);
     const study = Math.round(list.reduce((a, d) => a + englishMinutes(d, d) + readingMinutes(d, d), 0) / list.length);
-    return { avg, lotsRate, study };
+    const sl = avgOf(list.map(sleepMin).filter((x) => x != null));
+    return { avg, lotsRate, study, sl };
   };
   const a = summary(after);
   const n = summary(normal);
@@ -1958,6 +2037,7 @@ function afterDrinkHTML() {
       <tr><td>仕事の調子</td><td align="center">${mark(a.avg)}</td><td align="center">${mark(n.avg)}</td></tr>
       <tr><td>だらだら多め</td><td align="center">${a.lotsRate}%</td><td align="center">${n.lotsRate}%</td></tr>
       <tr><td>英語＋読書</td><td align="center">${a.study}分</td><td align="center">${n.study}分</td></tr>
+      <tr><td>睡眠</td><td align="center">${hLabel(a.sl)}</td><td align="center">${hLabel(n.sl)}</td></tr>
     </table></div>`;
 }
 
