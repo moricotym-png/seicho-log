@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 64; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 65; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2778,13 +2778,19 @@ function renderLab(v) {
     const due = j.due ? `・使う日 ${jpDate(j.due)}${j.due < t ? '（過ぎています）' : j.due === t ? '（今日）' : ''}` : '';
     let right;
     if (j.finished) right = `${daysBetween(j.ordered, j.finished)}日で完成`;
-    else if (j.started) right = `着手から${daysBetween(j.started, t)}日`;
+    else if (j.started) right = `着手から${daysBetween(j.started, t)}日・${stepsDone}/${j.steps.length}`;
     else right = `<span style="color:${age >= LAB_LATE ? 'var(--warn)' : 'inherit'};font-weight:700">受注から${age}日</span>`;
     const sub = j.finished
       ? `受注→着手 ${daysBetween(j.ordered, j.started)}日・着手→完成 ${daysBetween(j.started, j.finished)}日`
       : `${jpDate(j.ordered)}受注${due}${j.started ? `・${jpDate(j.started)}着手` : ''}`;
     return `<div class="list-item" data-job="${j.id}"><div class="row" style="justify-content:space-between"><b>${j.group ? '🔗 ' : ''}${esc(labTypeName(j))}${j.mark ? ` <span class="muted">${esc(j.mark)}</span>` : ''}</b><span class="small">${right}</span></div>
-      <div class="meta">${sub}</div></div>`;
+      <div class="meta">${sub}</div>${
+        j.finished
+          ? ''
+          : `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">${j.steps
+              .map((x, i) => `<button type="button" class="choice sm${x.done ? ' on' : ''}" data-lstep="${j.id}:${i}">${x.done ? '✓ ' : ''}${esc(x.name)}</button>`)
+              .join('')}</div>`
+      }</div>`;
   };
 
   v.innerHTML = `
@@ -2816,6 +2822,21 @@ function renderLab(v) {
   $('[data-new]', v).onclick = () => openLabJob(null);
   $('[data-types]', v).onclick = openLabTypes;
   $$('[data-job]', v).forEach((el) => (el.onclick = () => openLabJob(el.dataset.job)));
+  $$('[data-lstep]', v).forEach(
+    (b) =>
+      (b.onclick = (e) => {
+        e.stopPropagation();
+        const [id, i] = b.dataset.lstep.split(':');
+        const j = S.labs.find((x) => x.id === id);
+        const st = j.steps[Number(i)];
+        if (st.done) {
+          st.done = false;
+          st.doneAt = null;
+          save('labs');
+        } else completeStep(j, Number(i));
+        render();
+      })
+  );
   bindRunningCard(v);
 }
 
@@ -2982,6 +3003,13 @@ function openLabJob(id) {
           <label class="field grow"><span>完成日</span><input type="date" id="l-fin" value="${esc(j.finished || '')}"></label>
         </div>
         ${!j.started ? '<button type="button" class="btn sub wide" id="l-startnow">今日着手した</button>' : ''}
+        <h3>工程</h3>
+        ${j.steps
+          .map(
+            (x, i) => `<label class="row" style="gap:10px;padding:6px 0"><input type="checkbox" data-step="${i}" ${x.done ? 'checked' : ''} style="width:24px;height:24px;accent-color:var(--accent)"> <b>${esc(x.name)}</b>${x.done && x.doneAt ? ` <span class="muted small">${jpDate(x.doneAt)}</span>` : ''}</label>`
+          )
+          .join('')}
+        <p class="muted" style="margin:4px 0 0">工程にチェックすると着手、全部チェックすると完成になります。</p>
         <p class="muted" style="margin:6px 0 0">作業時間は計らず、日付だけで「何日かかったか」を記録します。</p>
       </div>
       <p class="small">${
