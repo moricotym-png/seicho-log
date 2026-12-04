@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 66; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 67; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -4774,6 +4774,10 @@ function renderBiz(v) {
 /* ---------- 大型症例の収支（50万円以上の自費） ---------- */
 // 患者さんの名前は入れない（目印はカルテ番号の下2けたなど）。金額は万円、期間は月。
 const BIG_KINDS = ['全顎矯正', 'インプラント', 'フルマウス', '歯周組織再生療法', 'その他'];
+// 種類は複数選べる（c.kinds）。前の記録の c.kind だけのものもそのまま読む
+const bigKinds = (c) => (c.kinds && c.kinds.length ? c.kinds : [c.kind].filter(Boolean));
+const hasKind = (c, k) => bigKinds(c).includes(k);
+const kindLabel = (c) => bigKinds(c).join('＋') || '種類なし';
 /* ---------- フルマウス：段階ごとの予測と実際 ---------- */
 // 歯周基本治療 → 根管治療 → 外科 → プロビジョナル → 最終補綴 のように段階に分け、
 // 段階ごとに見通し（回数・期間）と実際を記録する。終わった段階から「予測比」を出し、次の見通しの目安にする。
@@ -4858,7 +4862,7 @@ const loUnit = (m) => (m.unitFee !== '' && m.unitFee != null ? Number(m.unitFee)
 const loTotal = (m) => loUnit(m) * (Number(m.units) || 1);
 const loSum = (c) => (c.labOrders || []).reduce((a, m) => a + loTotal(m), 0);
 const loDate = (m) => m.date || m.back || m.sent || '';
-const allLabOrders = () => [...S.labOrders, ...S.bigcases.flatMap((c) => (c.labOrders || []).map((m) => ({ ...m, caseMark: `${c.kind}${c.mark ? ' ' + c.mark : ''}` })))];
+const allLabOrders = () => [...S.labOrders, ...S.bigcases.flatMap((c) => (c.labOrders || []).map((m) => ({ ...m, caseMark: `${kindLabel(c)}${c.mark ? ' ' + c.mark : ''}` })))];
 const qMark = (v) => (v == null ? '-' : v >= 2.5 ? '◎' : v >= 1.5 ? '○' : v >= 0.5 ? '△' : '×');
 function labRates(key = (m) => m.lab) {
   const out = {};
@@ -5373,7 +5377,7 @@ function bigCasesHTML() {
   const done = list.filter((c) => c.status === 'done' && bigCalc(c).rate != null);
   const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
   const byKind = BIG_KINDS.map((k) => {
-    const xs = done.filter((c) => c.kind === k).map(bigCalc);
+    const xs = done.filter((c) => hasKind(c, k)).map(bigCalc);
     return { k, n: xs.length, rate: avg(xs.map((x) => x.rate)), vd: avg(xs.filter((x) => x.visitDiff != null).map((x) => x.visitDiff)), md: avg(xs.filter((x) => x.monthDiff != null).map((x) => x.monthDiff)) };
   }).filter((x) => x.n);
   return `<div class="card">
@@ -5391,7 +5395,7 @@ function bigCasesHTML() {
     ${list
       .map((c) => {
         const x = bigCalc(c);
-        return `<div class="list-item" data-big="${c.id}"><div class="row" style="justify-content:space-between"><b>${esc(c.kind)}${c.mark ? ` <span class="muted">${esc(c.mark)}</span>` : ''}</b>
+        return `<div class="list-item" data-big="${c.id}"><div class="row" style="justify-content:space-between"><b>${esc(kindLabel(c))}${c.mark ? ` <span class="muted">${esc(c.mark)}</span>` : ''}</b>
           <span class="small">${(c.photos || []).length ? `📷${c.photos.length} ` : ''}${esc(BIG_STATUS.find((s) => s[0] === c.status)?.[1] || '')}</span></div>
           <div class="meta">契約${man1(Number(c.contract) || 0)}${x.rate != null && x.cost ? ` ・ 利益${man1(x.profit)}（${Math.round(x.rate * 100)}%）` : ''}${x.visits ? ` ・ ${x.visits}回` : ''}${x.months != null ? ` ・ ${x.months}か月` : ''}</div>
           ${x.visitDiff != null || x.monthDiff != null ? `<div class="meta">見通しとの差：${x.visitDiff != null ? `回数${sign(x.visitDiff)}` : ''}${x.monthDiff != null ? ` 期間${sign(x.monthDiff)}か月` : ''}</div>` : ''}</div>`;
@@ -5461,7 +5465,7 @@ function openPlanBase() {
 
 function bigRow(c) {
       const x = bigCalc(c);
-      return `${c.kind}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${(m.mats || []).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
+      return `${kindLabel(c)}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${(m.mats || []).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
 }
 function bigAskPrompt() {
   const rows = S.bigcases.filter((c) => c.status === 'done').map(bigRow);
@@ -5517,11 +5521,11 @@ function bigCalcHTML(x) {
 
 function openBigCase(id) {
   const existing = id ? S.bigcases.find((c) => c.id === id) : null;
-  const c = existing ? structuredClone(existing) : { id: uid(), created: Date.now(), kind: '全顎矯正', status: 'contract', mark: '', contractOn: today(), visitDates: [] };
+  const c = existing ? structuredClone(existing) : { id: uid(), created: Date.now(), kind: '全顎矯正', kinds: ['全顎矯正'], status: 'contract', mark: '', contractOn: today(), visitDates: [] };
   c.visitDates = c.visitDates || [];
   const num = (k, label, unit, ph = '') => `<label class="field grow"><span>${label}（${unit}）</span><input type="number" inputmode="decimal" data-bg="${k}" value="${esc(c[k] ?? '')}" placeholder="${ph}"></label>`;
   const draw = () => {
-    if (c.kind === 'フルマウス' && !(c.phases || []).length) c.phases = PH_DEFAULT.map((name) => ({ name }));
+    if (hasKind(c, 'フルマウス') && !(c.phases || []).length) c.phases = PH_DEFAULT.map((name) => ({ name }));
     const x = bigCalc(c);
     const sheet = openSheet(existing ? '大型症例' : '大型症例を追加', `
       <div class="card">
@@ -5529,7 +5533,7 @@ function openBigCase(id) {
         <p class="muted" style="margin:0 0 8px">① を押してClaudeのアプリに写真と一緒に送り、返事のコード欄をコピーして ② を押すと、金額や見通しが入ります。名前は読み取らないよう頼んであります。</p>
         <div class="row"><button type="button" class="btn sub grow" id="bg-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="bg-paste">② 貼り付ける</button></div>
       </div>
-      <h3>種類</h3>${choicesHTML('bgkind', BIG_KINDS.map((k) => [k, k]), c.kind)}
+      <h3>種類（いくつでも選べます）</h3>${multiHTML('bgkind', BIG_KINDS, bigKinds(c))}
       <h3>状態</h3>${choicesHTML('bgst', BIG_STATUS, c.status)}
       <label class="field"><span>目印（名前は入れない）</span><input type="text" id="bg-mark" value="${esc(c.mark)}" placeholder="例：カルテ下2けた 36"></label>
       <div class="card"><h2>金額</h2>
@@ -5551,10 +5555,10 @@ function openBigCase(id) {
         </div>
         ${!c.visitDates.length ? `<div class="row" style="margin-top:6px">${num('visits', 'まとめて入れる場合の回数', '回')}</div>` : ''}
       </div>
-      ${c.kind === '全顎矯正' || (c.moves || []).length ? movesHTML(c) : ''}
-      ${c.kind === 'インプラント' || (c.implants || []).length ? implantsHTML(c) : ''}
-      ${c.kind === '歯周組織再生療法' || (c.regen || []).length ? regenHTML(c) : ''}
-      ${c.kind === 'フルマウス' || phHas(c) ? phasesHTML(c) : ''}
+      ${hasKind(c, '全顎矯正') || (c.moves || []).length ? movesHTML(c) : ''}
+      ${hasKind(c, 'インプラント') || (c.implants || []).length ? implantsHTML(c) : ''}
+      ${hasKind(c, '歯周組織再生療法') || (c.regen || []).length ? regenHTML(c) : ''}
+      ${hasKind(c, 'フルマウス') || phHas(c) ? phasesHTML(c) : ''}
       ${labOrdersHTML(c)}
       ${photoBlockHTML(c.photos || [], (c.photos || []).length ? '経過' : '術前', BIG_PHOTO_LABELS, '写真はこのスマホの中だけに保存し、Claudeに頼む文章にも入りません。顔・名前・カルテ番号が写らないように、口の中・レントゲン・模型だけを撮りましょう（レントゲンは名前の欄が入らないように切り取って撮る）。')}
       <div class="card good" id="bg-calc">${bigCalcHTML(x)}
@@ -5563,7 +5567,8 @@ function openBigCase(id) {
       <button type="button" class="btn sub wide" id="bg-plan" style="margin-bottom:8px">この症例の治療計画をClaudeに相談（文章をコピー）</button>
       <div class="row"><button class="btn grow" id="bg-save">保存</button>${existing ? '<button class="btn ghost" id="bg-del">削除</button>' : ''}</div>`);
     const sync = () => {
-      c.kind = picked(sheet, 'bgkind') || c.kind;
+      c.kinds = readMulti(sheet, 'bgkind');
+      c.kind = c.kinds[0] || '';
       c.status = picked(sheet, 'bgst') || c.status;
       c.mark = $('#bg-mark', sheet).value.trim();
       $$('[data-bg]', sheet).forEach((i) => (c[i.dataset.bg] = i.value === '' ? '' : Number(i.value)));
@@ -5622,7 +5627,6 @@ function openBigCase(id) {
       draw();
       $('.sheet').scrollTop = top;
     };
-    bindChoices(sheet, 'bgkind', () => {});
     $('#bg-plan', sheet).onclick = async () => {
       sync();
       try {
@@ -5661,7 +5665,10 @@ function openBigCase(id) {
       try {
         const d = parseBigReply(text);
         sync();
-        if (BIG_KINDS.includes(d.kind)) c.kind = d.kind;
+        if (BIG_KINDS.includes(d.kind) && !hasKind(c, d.kind)) {
+          c.kinds = [...bigKinds(c), d.kind];
+          c.kind = c.kinds[0];
+        }
         const n = (v) => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v));
         for (const k of ['offer', 'contract', 'planVisits', 'planMonths', 'lab', 'material']) if (n(d[k]) != null) c[k] = n(d[k]);
         if (c.contract == null || c.contract === '') c.contract = c.offer;
@@ -5790,10 +5797,10 @@ function openBigCase(id) {
         })
     );
     // 種類を全顎矯正にしたら、移動量の欄を出す
-    $('[data-choice="bgkind"]', sheet).addEventListener('click', () => setTimeout(() => {
-      const k = picked(sheet, 'bgkind');
+    $('[data-multi="bgkind"]', sheet).addEventListener('click', () => setTimeout(() => {
+      const ks = readMulti(sheet, 'bgkind');
       // 全顎矯正なら歯の移動、インプラントならインプラントの欄を出す（入力済みのものは残す）
-      const want = { mv: k === '全顎矯正' || (c.moves || []).length > 0, im: k === 'インプラント' || (c.implants || []).length > 0, rg: k === '歯周組織再生療法' || (c.regen || []).length > 0, ph: k === 'フルマウス' || phHas(c) };
+      const want = { mv: ks.includes('全顎矯正') || (c.moves || []).length > 0, im: ks.includes('インプラント') || (c.implants || []).length > 0, rg: ks.includes('歯周組織再生療法') || (c.regen || []).length > 0, ph: ks.includes('フルマウス') || phHas(c) };
       if (want.mv !== !!$('#mv-add', sheet) || want.im !== !!$('#im-add', sheet) || want.rg !== !!$('#rg-add', sheet) || want.ph !== !!$('#ph-add', sheet)) {
         sync();
         redraw();
@@ -5814,7 +5821,8 @@ function openBigCase(id) {
     };
     $('#bg-save', sheet).onclick = () => {
       sync();
-      if (c.kind !== 'フルマウス' && !phHas(c)) delete c.phases;
+      if (!c.kinds.length) return toast('種類を1つ以上選んでください');
+      if (!hasKind(c, 'フルマウス') && !phHas(c)) delete c.phases;
       const i = S.bigcases.findIndex((y) => y.id === c.id);
       if (i >= 0) S.bigcases[i] = c;
       else S.bigcases.push(c);
