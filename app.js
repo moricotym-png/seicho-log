@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 67; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 68; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2882,6 +2882,7 @@ function renderLab(v) {
         <div class="stat"><div class="v">${doing.length}件</div><div class="l">作業中</div></div>
       </div>
       <button class="btn wide" data-new style="margin-top:10px">＋ 受注を記録する</button>
+      <button class="btn sub wide" data-labimport style="margin-top:8px">📷 メモの写真から取り込む</button>
     </div>
     <div class="card"><h2>未着手 <span class="muted">古い順</span></h2>${waiting.map(jobRow).join('') || '<p class="muted">ためている技工はありません。すばらしい！</p>'}</div>
     ${doing.length ? `<div class="card"><h2>作業中</h2>${doing.map(jobRow).join('')}</div>` : ''}
@@ -2900,6 +2901,7 @@ function renderLab(v) {
     <div class="card"><h2>完成した技工 <button class="btn ghost sm" data-types>種類を編集</button></h2>${done.slice(0, 20).map(jobRow).join('') || '<p class="muted">まだありません。</p>'}</div>`;
 
   $('[data-new]', v).onclick = () => openLabJob(null);
+  $('[data-labimport]', v).onclick = openLabImport;
   $('[data-types]', v).onclick = openLabTypes;
   $$('[data-job]', v).forEach((el) => (el.onclick = () => openLabJob(el.dataset.job)));
   $$('[data-lstep]', v).forEach(
@@ -2937,6 +2939,110 @@ function recordsHTML() {
 
 // 種類ごとの平均（これまでの完成分すべて）
 // 月ごとの完成件数（直近12か月の棒）と、年ごとの集計・累計
+/* ---------- 院内技工：スタッフのメモの写真から受注を取り込む ---------- */
+// ① 頼む文章をコピー → Claudeのアプリに写真と送る → ② 返事を貼り付け → 確認して取り込む。患者さんの名前はイニシャルだけにする。
+const labImportPrompt = () => `この写真は、歯科医院の院内技工の依頼メモ（付箋）です。1枚ずつ読み取って、JSONだけを \`\`\`json のコードブロック1つで出してください。
+
+・患者さんの名前は書かず、ローマ字のイニシャル（姓.名. の順、例 T.K.）だけにしてください。読みが分からないときは姓だけ（例 T.）
+・no：カルテ番号（数字）
+・due：期限・使う日。YYYY-MM-DD。年がなければ${today().slice(0, 4)}年として、過ぎて2か月以上たつ日付なら翌年に
+・type：次のどれか1つ（いちばん近いもの）：${S.labTypes.map((t) => t.name).join('、')}
+・detail：上下（㊤㊦）、#番号、そのほかの書き込み（例「上下」「上 #2」「#7〜」）
+・自信のない読み取りは uncertain に一言
+
+[{"no":"","initials":"","due":"","type":"","detail":"","uncertain":""}]`;
+function parseLabImport(text) {
+  const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const body = block ? block[1] : text;
+  const a = body.indexOf('[');
+  const b = body.lastIndexOf(']');
+  if (a < 0 || b <= a) throw new Error('nojson');
+  const arr = JSON.parse(body.slice(a, b + 1));
+  if (!Array.isArray(arr)) throw new Error('nojson');
+  return arr.map((x) => ({
+    no: String(x.no ?? '').trim(),
+    initials: String(x.initials ?? '').trim().slice(0, 12),
+    due: /^\d{4}-\d{2}-\d{2}$/.test(String(x.due || '')) ? x.due : '',
+    type: String(x.type || ''),
+    detail: String(x.detail || '').trim(),
+    uncertain: String(x.uncertain || '').trim(),
+  }));
+}
+function openLabImport() {
+  let rows = [];
+  const draw = () => {
+    const sheet = openSheet('メモの写真から取り込む', `
+      <div class="card">
+        <p class="muted" style="margin:0 0 8px">① を押してClaudeのアプリに付箋の写真と一緒に送り、返事のコード欄をコピーして ② を押します。名前はイニシャルにして読み取ります。</p>
+        <div class="row"><button type="button" class="btn sub grow" id="li-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="li-paste">② 貼り付ける</button></div>
+      </div>
+      ${
+        rows.length
+          ? `<h3>取り込む内容（直せます）</h3>${rows
+              .map(
+                (r, i) => `<div class="exercise">
+            <label class="row" style="gap:8px"><input type="checkbox" data-lion="${i}" ${r.on !== false ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--accent)"> <b>取り込む</b></label>
+            <div class="row" style="margin-top:6px"><input type="text" data-li="${i}-no" value="${esc(r.no)}" placeholder="番号" style="width:90px"><input type="text" data-li="${i}-initials" value="${esc(r.initials)}" placeholder="イニシャル" class="grow"></div>
+            <div class="row" style="margin-top:6px"><select data-li="${i}-type" class="grow"><option value="">種類を選ぶ</option>${S.labTypes.map((t) => `<option value="${t.id}" ${t.name === r.type || t.id === r.typeId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
+            <div class="row small" style="margin-top:6px"><label class="grow">使う日（期限）<input type="date" data-li="${i}-due" value="${esc(r.due)}"></label></div>
+            <input type="text" data-li="${i}-detail" value="${esc(r.detail)}" placeholder="内容（上下・#番号など）" style="margin-top:6px">
+            ${r.uncertain ? `<p class="small" style="color:var(--warn);margin:4px 0 0">要確認：${esc(r.uncertain)}</p>` : ''}
+          </div>`
+              )
+              .join('')}
+          <button class="btn wide" id="li-save" style="margin-top:8px">${rows.filter((r) => r.on !== false).length}件を受注として取り込む</button>`
+          : '<p class="muted">まだ読み取った内容はありません。</p>'
+      }`);
+    const sync = () => {
+      $$('[data-li]', sheet).forEach((el) => {
+        const [i, k] = el.dataset.li.split('-');
+        if (k === 'type') rows[i].typeId = el.value;
+        else rows[i][k] = el.value.trim();
+      });
+      $$('[data-lion]', sheet).forEach((el) => (rows[el.dataset.lion].on = el.checked));
+    };
+    $('#li-copy', sheet).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(labImportPrompt());
+        toast('コピーしました。Claudeのアプリに写真と一緒に貼り付けてください', 4000);
+      } catch {
+        toast('自動でコピーできませんでした', 3000);
+      }
+    };
+    $('#li-paste', sheet).onclick = async () => {
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        text = prompt('Claudeの返事を貼り付けてください') || '';
+      }
+      try {
+        rows = parseLabImport(text).map((r) => ({ ...r, typeId: S.labTypes.find((t) => t.name === r.type)?.id || '' }));
+        if (!rows.length) return toast('読み取った内容がありませんでした');
+        draw();
+      } catch {
+        toast('まとめの部分が見つかりませんでした。返事の最後のコード欄をコピーしてください', 5000);
+      }
+    };
+    $$('[data-lion]', sheet).forEach((el) => (el.onchange = () => (sync(), ($('#li-save', sheet).textContent = `${rows.filter((r) => r.on !== false).length}件を受注として取り込む`))));
+    $('#li-save', sheet)?.addEventListener('click', () => {
+      sync();
+      const use = rows.filter((r) => r.on !== false);
+      if (use.some((r) => !r.typeId)) return toast('種類が決まっていないものがあります');
+      const t = today();
+      for (const r of use) {
+        const tp = S.labTypes.find((x) => x.id === r.typeId);
+        S.labs.push({ id: uid(), created: Date.now(), typeId: tp.id, typeName: tp.name, ordered: t, due: r.due, mark: [r.no, r.initials].filter(Boolean).join(' '), note: r.detail, steps: tp.steps.map((n) => ({ name: n, done: false })), sessions: [], started: null, finished: null, running: null });
+      }
+      save('labs');
+      closeSheet();
+      toast(`${use.length}件の受注を取り込みました`);
+      render();
+    });
+  };
+  draw();
+}
+
 function labMonthlyHTML() {
   const done = S.labs.filter((j) => j.finished);
   if (!done.length) return '';
