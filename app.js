@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 71; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 73; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -100,6 +100,14 @@ const MARKS = ['◎', '○', '△', '×'];
 const AMOUNTS = ['ちょうどいい', '少し多い', '多すぎ'];
 const DAWDLE = [['none', 'なし'], ['some', '少し'], ['lots', '多い']];
 const SAVINGS = [['conbini', 'コンビニに行かなかった'], ['bottle', '水筒を持っていった'], ['bento', 'お弁当にした']];
+// コンビニで寄付した回数（金額は記録しない）：S.days[日付].donate
+const donateCount = (from, to) => Object.entries(S.days).filter(([d]) => d >= from && d <= to).reduce((a, [, r]) => a + (r.donate || 0), 0);
+function donateLine(date) {
+  const t = date;
+  const yr = t.slice(0, 4);
+  const all = donateCount('0000', '9999');
+  return `今月${donateCount(t.slice(0, 8) + '01', t)}回・今年${donateCount(yr + '-01-01', yr + '-12-31')}回・これまで${all}回`;
+}
 const TEMPLATES = {
   sun: { name: '駒沢ジム（日曜・祝日 ＋Push）', place: 'gym', exercises: ['スクワット', 'ベンチプレス', 'オーバーヘッドプレス', 'インクラインベンチプレス', 'ディップス'] },
   tue: { name: '火曜 パーソナル（＋Pull）', place: 'gym', exercises: ['スクワット', 'ベンチプレス', 'デッドリフト', '懸垂', 'ラットプルダウン', 'アームカール'] },
@@ -458,6 +466,9 @@ function renderToday(v) {
       <p class="muted" style="margin:4px 0 0">${diaryStreakText()}</p>
       <h3>節約</h3>
       ${SAVINGS.map(([k, label]) => `<label class="check"><input type="checkbox" data-saving="${k}" ${d.saving?.[k] ? 'checked' : ''}> ${label}</label>`).join('')}
+      <h3>寄付</h3>
+      <div class="row" style="align-items:center;gap:10px"><button type="button" class="btn sub" data-donate="1">🪙 コンビニで寄付した ＋1</button><b style="font-size:20px">${d.donate || 0}回</b>${d.donate ? '<button type="button" class="btn ghost sm" data-donate="-1">−1</button>' : ''}</div>
+      <p class="muted" style="margin:4px 0 0">${donateLine(date)}</p>
       <label class="field"><span class="row" style="justify-content:space-between">今日のひとこと ${voiceBtn('night')}</span>
         <textarea id="night" placeholder="できたこと、反省、明日はどうするか">${esc(d.night || '')}</textarea></label>
     </div>`;
@@ -489,6 +500,14 @@ function renderToday(v) {
     persist();
     render();
   };
+  $$('[data-donate]', v).forEach((b) =>
+    b.addEventListener('click', () => {
+      d.donate = Math.max(0, (d.donate || 0) + Number(b.dataset.donate));
+      persist();
+      if (Number(b.dataset.donate) > 0) toast(`寄付を記録しました（${donateLine(date)}）`);
+      render();
+    })
+  );
   $$('[data-saving]', v).forEach((c) =>
     c.addEventListener('change', () => {
       d.saving = d.saving || {};
@@ -961,6 +980,20 @@ const dailyMoves = () => S.settings.dailyMoves || ['船漕ぎ', '四股', '雑�
 const movesStart = () => S.settings.dailyMovesStart || today();
 const movesOf = (d) => S.days[d]?.moves || {};
 const movesAll = (d) => dailyMoves().every((m) => movesOf(d)[m]);
+// 雑巾がけは「範囲と時間」、それ以外は「回数とセット数」
+const moveKind = (m) => (m.includes('雑巾') ? 'area' : 'reps');
+const moveRec = (d, m) => (typeof movesOf(d)[m] === 'object' ? movesOf(d)[m] : {});
+function moveText(r, m) {
+  if (moveKind(m) === 'area') return [r.area, r.minutes ? `${r.minutes}分` : ''].filter(Boolean).join(' ');
+  return r.reps ? `${r.reps}回${r.sets ? `×${r.sets}` : ''}` : '';
+}
+function lastMove(m, before) {
+  for (let i = 1; i <= 90; i++) {
+    const r = moveRec(addDays(before, -i), m);
+    if (r.reps || r.area || r.minutes) return r;
+  }
+  return {};
+}
 function movesStreak() {
   let d = today();
   if (!movesAll(d)) d = addDays(d, -1);
@@ -995,16 +1028,22 @@ function dailyMovesHTML() {
   return `<div class="card">
     <h2>毎日の3つ <span class="muted">${movesStreak()}日連続</span></h2>
     <div class="row" style="gap:8px;flex-wrap:wrap">${list
-      .map((m) => `<button type="button" class="btn ${movesOf(t)[m] ? '' : 'sub '}grow" data-move="${esc(m)}" style="flex:1 1 0;font-size:15px;padding:12px 4px;white-space:nowrap">${movesOf(t)[m] ? '✓ ' : ''}${esc(m)}</button>`)
+      .map((m) => `<button type="button" class="btn ${movesOf(t)[m] ? '' : 'sub '}grow" data-move="${esc(m)}" style="flex:1 1 0;font-size:15px;padding:10px 4px;line-height:1.35">${movesOf(t)[m] ? '✓ ' : ''}${esc(m)}${moveText(moveRec(t, m), m) ? `<br><span style="font-size:12px;font-weight:400">${esc(moveText(moveRec(t, m), m))}</span>` : ''}</button>`)
       .join('')}</div>
     <div class="mv-grid" style="margin-top:12px">${['月', '火', '水', '木', '金', '土', '日'].map((w) => `<span class="mv-head">${w}</span>`).join('')}${cells.map(dot).join('')}</div>
-    <p class="muted" style="margin:6px 0 0">濃い色＝3つ全部、薄い色＝一部。日付を押すとその日のチェックを直せます。</p>
+    <p class="muted" style="margin:6px 0 0">ボタンを押して回数・セット（雑巾がけは範囲・時間）を入れます。濃い色＝3つ全部、薄い色＝一部。日付を押すとその日の分を直せます。</p>
     <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-top:10px">
       <div class="stat"><div class="v">${monthDays.filter(movesAll).length}/${monthDays.length}日</div><div class="l">今月 全部できた日</div></div>
       <div class="stat"><div class="v">${Math.round((full / gone) * 100)}%</div><div class="l">始めてから（${full}/${gone}日）</div></div>
       <div class="stat"><div class="v">${Math.round((gone / span) * 1000) / 10}%</div><div class="l">4年のうち経過</div></div>
     </div>
-    <p class="small" style="margin:6px 0 0">${per.map(([m, n]) => `${esc(m)} ${n}日`).join('・')}　／　${jpDateY(st)}開始 〜 ${jpDateY(end)}</p>
+    <p class="small" style="margin:6px 0 0">${per
+      .map(([m, n]) => {
+        const recs = monthDays.map((d) => moveRec(d, m));
+        const sum = moveKind(m) === 'area' ? `今月${recs.reduce((a, r) => a + (Number(r.minutes) || 0), 0)}分` : `今月${recs.reduce((a, r) => a + (Number(r.reps) || 0) * (Number(r.sets) || 1), 0)}回`;
+        return `${esc(m)} ${n}日（${sum}）`;
+      })
+      .join('・')}　／　${jpDateY(st)}開始 〜 ${jpDateY(end)}</p>
     <button class="btn ghost sm" data-moveset style="margin-top:6px">項目・開始日を変える</button>
   </div>`;
 }
@@ -1018,18 +1057,42 @@ function toggleMove(d, m) {
   }
   save('days');
 }
-function openMovesDay(d) {
-  const sheet = openSheet(`${jpDate(d)}の毎日の3つ`, `${dailyMoves()
-    .map((m) => `<label class="row" style="gap:10px;padding:8px 0;font-size:18px"><input type="checkbox" data-mvd="${esc(m)}" ${movesOf(d)[m] ? 'checked' : ''} style="width:26px;height:26px;accent-color:var(--accent)"> ${esc(m)}</label>`)
-    .join('')}<button class="btn wide" id="mvd-save" style="margin-top:8px">保存</button>`);
+function openMovesDay(d, focus) {
+  const field = (m, i) => {
+    const r = moveRec(d, m);
+    const last = lastMove(m, d);
+    if (moveKind(m) === 'area') {
+      const areas = [...new Set(Object.keys(S.days).map((x) => moveRec(x, m).area).filter(Boolean))].slice(-6);
+      return `<div class="row small" style="gap:8px;margin:4px 0 0 34px;align-items:center">
+        <input type="text" data-mva="${i}" value="${esc(r.area ?? last.area ?? '')}" placeholder="範囲（例：廊下・リビング）" class="grow">
+        <input type="number" inputmode="numeric" data-mvm="${i}" value="${esc(r.minutes ?? last.minutes ?? '')}" placeholder="分" style="width:70px;font-size:17px"> 分</div>
+        ${areas.length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0 0 34px">${areas.map((x) => `<button type="button" class="choice sm" data-mvarea="${i}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}`;
+    }
+    return `<div class="row small" style="gap:8px;margin:4px 0 0 34px;align-items:center">
+      <input type="number" inputmode="numeric" data-mvr="${i}" value="${esc(r.reps ?? last.reps ?? '')}" placeholder="回数" style="width:80px;font-size:17px"> 回 ×
+      <input type="number" inputmode="numeric" data-mvs="${i}" value="${esc(r.sets ?? last.sets ?? '')}" placeholder="セット" style="width:70px;font-size:17px"> セット</div>`;
+  };
+  const list = dailyMoves();
+  const sheet = openSheet(`${jpDate(d)}の毎日の3つ`, `${list
+    .map(
+      (m, i) => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><label class="row" style="gap:10px;font-size:18px"><input type="checkbox" data-mvd="${i}" ${movesOf(d)[m] || m === focus ? 'checked' : ''} style="width:26px;height:26px;accent-color:var(--accent)"> <b>${esc(m)}</b></label>${field(m, i)}</div>`
+    )
+    .join('')}<p class="muted" style="margin:8px 0">前回の数字が入っています。変わったところだけ直して保存してください。</p><button class="btn wide" id="mvd-save">保存</button>`);
+  $$('[data-mvarea]', sheet).forEach((b) => (b.onclick = () => ($(`[data-mva="${b.dataset.mvarea}"]`, sheet).value = b.dataset.v)));
+  $$('[data-mvr],[data-mvs],[data-mva],[data-mvm]', sheet).forEach((el) => (el.oninput = () => ($(`[data-mvd="${el.dataset.mvr ?? el.dataset.mvs ?? el.dataset.mva ?? el.dataset.mvm}"]`, sheet).checked = true)));
   $('#mvd-save', sheet).onclick = () => {
     const r = day(d);
     r.moves = {};
-    $$('[data-mvd]', sheet).forEach((c) => c.checked && (r.moves[c.dataset.mvd] = true));
+    list.forEach((m, i) => {
+      if (!$(`[data-mvd="${i}"]`, sheet).checked) return;
+      const num = (sel) => ($(sel, sheet)?.value ? Number($(sel, sheet).value) : '');
+      r.moves[m] = moveKind(m) === 'area' ? { done: true, area: $(`[data-mva="${i}"]`, sheet).value.trim(), minutes: num(`[data-mvm="${i}"]`) } : { done: true, reps: num(`[data-mvr="${i}"]`), sets: num(`[data-mvs="${i}"]`) };
+    });
     if (!S.settings.dailyMovesStart || d < S.settings.dailyMovesStart) S.settings.dailyMovesStart = d;
     save('days');
     save('settings');
     closeSheet();
+    if (d === today() && movesAll(d)) toast(`今日の3つ完了！${movesStreak()}日連続です`);
     render();
   };
 }
@@ -1120,11 +1183,7 @@ function renderGym(v) {
       }
     </div>`;
   $$('[data-tpl]', v).forEach((b) => (b.onclick = () => openWorkout(null, b.dataset.tpl, t)));
-  $$('[data-move]', v).forEach((b) => (b.onclick = () => {
-    toggleMove(t, b.dataset.move);
-    if (movesAll(t) && movesOf(t)[b.dataset.move]) toast(`今日の3つ完了！${movesStreak()}日連続です`);
-    render();
-  }));
+  $$('[data-move]', v).forEach((b) => (b.onclick = () => openMovesDay(t, b.dataset.move)));
   $$('.mv-cell[title]', v).forEach((c) => (c.onclick = () => openMovesDay(c.title)));
   $('[data-moveset]', v).onclick = openMovesSettings;
   $('[data-skip]', v).onclick = () => openSkip(t);
@@ -2317,6 +2376,7 @@ function renderReview(v) {
         <div class="stat"><div class="v">${avgWake}</div><div class="l">平均の起きた時刻</div></div>
         <div class="stat"><div class="v">${hLabel(avgOf(days.map(sleepMin).filter((x) => x != null)))}</div><div class="l">平均の睡眠時間</div></div>
         <div class="stat"><div class="v">${savingCount}回</div><div class="l">節約できた行動</div></div>
+        <div class="stat"><div class="v">${donateCount(ws, we)}回</div><div class="l">コンビニで寄付</div></div>
         <div class="stat"><div class="v">${lots}日</div><div class="l">だらだら多めの日</div></div>
         <div class="stat"><div class="v">${urges}回</div><div class="l">YouTubeをがまん</div></div>
         <div class="stat"><div class="v">${days.filter((d) => S.days[d]?.diary).length}日</div><div class="l">日記を書いた</div></div>
