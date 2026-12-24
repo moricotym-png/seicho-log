@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 68; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 71; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -431,6 +431,7 @@ function renderToday(v) {
         <textarea id="goal" placeholder="例：英語30分、昼休みに記事を1本、夜は10時に寝る">${esc(d.goal || '')}</textarea></label>
     </div>
 
+    ${isToday ? focusCardHTML() : ''}
     <button class="big-urge" data-urge>📱 YouTube見たくなった</button>
     <p class="muted" style="margin:6px 4px 12px">押すと、代わりにすぐできることを1つ出します。${d.urges ? `今日は${d.urges}回がまんしました。` : ''}</p>
 
@@ -510,6 +511,13 @@ function renderToday(v) {
   $$('[data-chartoff]', v).forEach((b) => b.addEventListener('click', () => setChart(b.dataset.chartoff, 'off')));
   $$('[data-chartundo]', v).forEach((b) => b.addEventListener('click', () => setChart(b.dataset.chartundo, 'undo')));
   $$('[data-charton]', v).forEach((b) => b.addEventListener('click', () => setChart(b.dataset.charton, 'on')));
+  $$('[data-place]', v).forEach((b) => (b.onclick = () => {
+    S.settings.focusPlace = b.dataset.place;
+    save('settings');
+    render();
+  }));
+  $('[data-focusgo]', v)?.addEventListener('click', (e) => focusGo(e.currentTarget.dataset.focusgo));
+  $('[data-focusedit]', v)?.addEventListener('click', openFocusEdit);
   $('[data-golab]', v)?.addEventListener('click', () => {
     workTab = 'lab';
     $('.tabs [data-tab="consult"]').click();
@@ -696,15 +704,91 @@ function todayDoneHTML(date) {
   return items.length ? `<p class="small" style="margin:10px 0 0">この日の記録：${items.map(esc).join(' ／ ')}</p>` : '';
 }
 
+/* ---------- いまやること：場所と時間で決めておく（YouTubeに流れないように） ---------- */
+const FOCUS_DEFAULT = { home: '娘たちと共通の本を読む', clinicDay: '臨床系の勉強', clinicAlone: '英語の勉強', from: '09:00', to: '18:00' };
+const focusCfg = () => ({ ...FOCUS_DEFAULT, ...(S.settings.focus || {}) });
+const focusPlace = () => S.settings.focusPlace || 'home';
+function focusNow() {
+  const f = focusCfg();
+  const now = new Date();
+  const hm2 = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  if (focusPlace() === 'home') return { key: 'home', what: f.home, act: 'read', when: '家にいる間' };
+  if (hm2 >= f.from && hm2 < f.to) return { key: 'clinicDay', what: f.clinicDay, act: 'clinic', when: `クリニック ${f.from}〜${f.to}` };
+  return { key: 'clinicAlone', what: f.clinicAlone, act: 'eng', when: 'クリニックで1人の時' };
+}
+const FOCUS_BTN = { read: '本を読んだら記録', eng: '英語を記録', clinic: '臨床ノート・文献へ' };
+function focusCardHTML() {
+  const f = focusCfg();
+  const n = focusNow();
+  const pl = focusPlace();
+  return `<div class="card focus-card">
+    <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">いまやること</h2>
+      <div class="row" style="gap:6px"><button type="button" class="choice${pl === 'home' ? ' on' : ''}" data-place="home">🏠 家</button><button type="button" class="choice${pl === 'clinic' ? ' on' : ''}" data-place="clinic">🏥 クリニック</button></div></div>
+    <p class="small muted" style="margin:8px 0 2px">${esc(n.when)}は</p>
+    <p style="font-size:24px;font-weight:700;margin:0 0 10px">${esc(n.what)}</p>
+    <button class="btn wide" data-focusgo="${n.act}">${FOCUS_BTN[n.act]}</button>
+    <details style="margin-top:8px"><summary class="small">決めているルール</summary>
+      <p class="small" style="margin:6px 0 0">🏠 家にいる間：${esc(f.home)}<br>🏥 クリニック ${esc(f.from)}〜${esc(f.to)}：${esc(f.clinicDay)}<br>🏥 クリニックで1人の時（それ以外の時間）：${esc(f.clinicAlone)}</p>
+      <button class="btn ghost sm" data-focusedit style="margin-top:6px">ルールを変える</button></details>
+  </div>`;
+}
+function focusGo(act) {
+  if (act === 'eng') return openEngLog(today());
+  if (act === 'clinic') {
+    workTab = 'clinic';
+    closeSheet();
+    $('.tabs [data-tab="consult"]').click();
+    return;
+  }
+  // 読書：目標の本（娘たちと共通）を優先
+  const goalIds = new Set(readGoals().map((g) => g.id));
+  const pick = S.books.filter((b) => b.status === 'reading' && (goalIds.has(b.goalId) || b.genre === '娘と共通'));
+  if (pick.length === 1) return openReadLog(pick[0].id, today());
+  if (pick.length > 1) {
+    const sheet = openSheet('どの本を読みましたか？', pick.map((b) => `<button class="btn sub wide" style="margin-bottom:8px" data-log="${b.id}">${esc(b.title)}</button>`).join(''));
+    $$('[data-log]', sheet).forEach((el) => (el.onclick = () => openReadLog(el.dataset.log, today())));
+    return;
+  }
+  closeSheet();
+  learnTab = 'read';
+  $('.tabs [data-tab="learn"]').click();
+  toast('読む本を「読んでいる」にすると、ここからすぐ記録できます', 4000);
+}
+function openFocusEdit() {
+  const f = focusCfg();
+  const sheet = openSheet('いまやること：ルール', `
+    <label class="field"><span>🏠 家にいる間</span><input type="text" id="fc-home" value="${esc(f.home)}"></label>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>クリニックの時間（から）</span><input type="time" id="fc-from" value="${esc(f.from)}"></label>
+      <label class="field grow"><span>（まで）</span><input type="time" id="fc-to" value="${esc(f.to)}"></label>
+    </div>
+    <label class="field"><span>🏥 クリニックのその時間</span><input type="text" id="fc-day" value="${esc(f.clinicDay)}"></label>
+    <label class="field"><span>🏥 クリニックで1人の時（それ以外の時間）</span><input type="text" id="fc-alone" value="${esc(f.clinicAlone)}"></label>
+    <button class="btn wide" id="fc-save">保存</button>`);
+  $('#fc-save', sheet).onclick = () => {
+    S.settings.focus = { home: $('#fc-home', sheet).value.trim() || FOCUS_DEFAULT.home, from: $('#fc-from', sheet).value || '09:00', to: $('#fc-to', sheet).value || '18:00', clinicDay: $('#fc-day', sheet).value.trim() || FOCUS_DEFAULT.clinicDay, clinicAlone: $('#fc-alone', sheet).value.trim() || FOCUS_DEFAULT.clinicAlone };
+    save('settings');
+    closeSheet();
+    render();
+  };
+}
+
 function openUrge(date) {
   const d = day(date);
   d.urges = (d.urges || 0) + 1;
   save('days');
   let i = Math.floor(Math.random() * URGE_IDEAS.length);
+  const fn = focusNow();
   const sheet = openSheet('代わりにこれをやってみませんか？', `
-    <div class="card good"><p id="idea" style="font-size:18px;font-weight:700;margin:0">${esc(URGE_IDEAS[i])}</p></div>
+    <div class="card good"><p class="small" style="margin:0">${esc(fn.when)}は、決めたとおり</p><p style="font-size:22px;font-weight:700;margin:4px 0 10px">${esc(fn.what)}</p><button class="btn wide" id="urge-focus">${FOCUS_BTN[fn.act]}</button></div>
+    <p class="small muted" style="margin:4px 0">すぐには無理なら、5分だけこちら：</p>
+    <div class="card"><p id="idea" style="font-size:18px;font-weight:700;margin:0">${esc(URGE_IDEAS[i])}</p></div>
     <p class="muted">見たくなるのは自然なことです。5分だけ別のことをすると、気持ちが切り替わりやすくなります。</p>
     <div class="row"><button class="btn grow" data-close>やってみる</button><button class="btn sub grow" id="next-idea">別の案</button></div>`);
+  $('#urge-focus', sheet).onclick = () => {
+    closeSheet();
+    focusGo(fn.act);
+  };
   $('#next-idea', sheet).onclick = () => {
     i = (i + 1) % URGE_IDEAS.length;
     $('#idea', sheet).textContent = URGE_IDEAS[i];
@@ -871,6 +955,100 @@ function weekWorkouts(ws) {
   return S.workouts.filter((w) => !w.skipped && w.date >= ws && w.date <= addDays(ws, 6));
 }
 
+/* ---------- 毎日の動き：船漕ぎ・四股・雑巾がけ（4年間、極力毎日） ---------- */
+// S.days[日付].moves = { 船漕ぎ: true, ... }。項目と開始日は S.settings.dailyMoves / dailyMovesStart
+const dailyMoves = () => S.settings.dailyMoves || ['船漕ぎ', '四股', '雑巾がけ'];
+const movesStart = () => S.settings.dailyMovesStart || today();
+const movesOf = (d) => S.days[d]?.moves || {};
+const movesAll = (d) => dailyMoves().every((m) => movesOf(d)[m]);
+function movesStreak() {
+  let d = today();
+  if (!movesAll(d)) d = addDays(d, -1);
+  let n = 0;
+  while (movesAll(d)) {
+    n++;
+    d = addDays(d, -1);
+  }
+  return n;
+}
+function dailyMovesHTML() {
+  const t = today();
+  const list = dailyMoves();
+  const st = movesStart();
+  const end = addDays(st, 4 * 365);
+  const span = daysBetween(st, end);
+  const gone = Math.max(1, Math.min(span, daysBetween(st, t) + 1));
+  const days = [...Array(gone)].map((_, i) => addDays(st, i));
+  const full = days.filter(movesAll).length;
+  const ms = t.slice(0, 8) + '01';
+  const monthDays = days.filter((d) => d >= ms);
+  const per = list.map((m) => [m, days.filter((d) => movesOf(d)[m]).length]);
+  // 直近5週のカレンダー（月曜はじまり）
+  const ws = addDays(weekStart(t), -28);
+  const cells = [...Array(35)].map((_, i) => addDays(ws, i));
+  const dot = (d) => {
+    if (d > t) return '<span class="mv-cell future"></span>';
+    const n = list.filter((m) => movesOf(d)[m]).length;
+    const cls = n === list.length ? 'all' : n ? 'some' : d < st ? 'pre' : 'none';
+    return `<span class="mv-cell ${cls}${d === t ? ' today' : ''}" title="${d}">${Number(d.slice(8))}</span>`;
+  };
+  return `<div class="card">
+    <h2>毎日の3つ <span class="muted">${movesStreak()}日連続</span></h2>
+    <div class="row" style="gap:8px;flex-wrap:wrap">${list
+      .map((m) => `<button type="button" class="btn ${movesOf(t)[m] ? '' : 'sub '}grow" data-move="${esc(m)}" style="flex:1 1 0;font-size:15px;padding:12px 4px;white-space:nowrap">${movesOf(t)[m] ? '✓ ' : ''}${esc(m)}</button>`)
+      .join('')}</div>
+    <div class="mv-grid" style="margin-top:12px">${['月', '火', '水', '木', '金', '土', '日'].map((w) => `<span class="mv-head">${w}</span>`).join('')}${cells.map(dot).join('')}</div>
+    <p class="muted" style="margin:6px 0 0">濃い色＝3つ全部、薄い色＝一部。日付を押すとその日のチェックを直せます。</p>
+    <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-top:10px">
+      <div class="stat"><div class="v">${monthDays.filter(movesAll).length}/${monthDays.length}日</div><div class="l">今月 全部できた日</div></div>
+      <div class="stat"><div class="v">${Math.round((full / gone) * 100)}%</div><div class="l">始めてから（${full}/${gone}日）</div></div>
+      <div class="stat"><div class="v">${Math.round((gone / span) * 1000) / 10}%</div><div class="l">4年のうち経過</div></div>
+    </div>
+    <p class="small" style="margin:6px 0 0">${per.map(([m, n]) => `${esc(m)} ${n}日`).join('・')}　／　${jpDateY(st)}開始 〜 ${jpDateY(end)}</p>
+    <button class="btn ghost sm" data-moveset style="margin-top:6px">項目・開始日を変える</button>
+  </div>`;
+}
+function toggleMove(d, m) {
+  const r = day(d);
+  r.moves = r.moves || {};
+  r.moves[m] = !r.moves[m];
+  if (!S.settings.dailyMovesStart) {
+    S.settings.dailyMovesStart = d < today() ? d : today();
+    save('settings');
+  }
+  save('days');
+}
+function openMovesDay(d) {
+  const sheet = openSheet(`${jpDate(d)}の毎日の3つ`, `${dailyMoves()
+    .map((m) => `<label class="row" style="gap:10px;padding:8px 0;font-size:18px"><input type="checkbox" data-mvd="${esc(m)}" ${movesOf(d)[m] ? 'checked' : ''} style="width:26px;height:26px;accent-color:var(--accent)"> ${esc(m)}</label>`)
+    .join('')}<button class="btn wide" id="mvd-save" style="margin-top:8px">保存</button>`);
+  $('#mvd-save', sheet).onclick = () => {
+    const r = day(d);
+    r.moves = {};
+    $$('[data-mvd]', sheet).forEach((c) => c.checked && (r.moves[c.dataset.mvd] = true));
+    if (!S.settings.dailyMovesStart || d < S.settings.dailyMovesStart) S.settings.dailyMovesStart = d;
+    save('days');
+    save('settings');
+    closeSheet();
+    render();
+  };
+}
+function openMovesSettings() {
+  const sheet = openSheet('毎日の3つ：設定', `
+    <label class="field"><span>項目（1行に1つ）</span><textarea id="mvs-list" style="min-height:120px">${esc(dailyMoves().join('\n'))}</textarea></label>
+    <label class="field"><span>始めた日（ここから4年間）</span><input type="date" id="mvs-start" value="${movesStart()}"></label>
+    <button class="btn wide" id="mvs-save">保存</button>`);
+  $('#mvs-save', sheet).onclick = () => {
+    const list = $('#mvs-list', sheet).value.split('\n').map((x) => x.trim()).filter(Boolean);
+    if (!list.length) return toast('項目を1つ以上入れてください');
+    S.settings.dailyMoves = list;
+    S.settings.dailyMovesStart = $('#mvs-start', sheet).value || today();
+    save('settings');
+    closeSheet();
+    render();
+  };
+}
+
 function renderGym(v) {
   const t = today();
   const ws = weekStart(t);
@@ -891,6 +1069,7 @@ function renderGym(v) {
   const msg = n >= 5 ? '最高の週です！' : n >= 3 ? 'いいペースです' : n >= 2 ? '今週は合格ライン達成' : `あと${2 - n}回で合格ライン`;
 
   v.innerHTML = `
+    ${dailyMovesHTML()}
     <div class="card">
       <h2>今週のメイン種目</h2>
       ${LIFT_GOALS.map(([name, goal]) => {
@@ -941,6 +1120,13 @@ function renderGym(v) {
       }
     </div>`;
   $$('[data-tpl]', v).forEach((b) => (b.onclick = () => openWorkout(null, b.dataset.tpl, t)));
+  $$('[data-move]', v).forEach((b) => (b.onclick = () => {
+    toggleMove(t, b.dataset.move);
+    if (movesAll(t) && movesOf(t)[b.dataset.move]) toast(`今日の3つ完了！${movesStreak()}日連続です`);
+    render();
+  }));
+  $$('.mv-cell[title]', v).forEach((c) => (c.onclick = () => openMovesDay(c.title)));
+  $('[data-moveset]', v).onclick = openMovesSettings;
   $('[data-skip]', v).onclick = () => openSkip(t);
   bindBalance(v);
   $('[data-cardio]', v).onclick = () => openCardio(null);
@@ -1712,27 +1898,238 @@ function openEngLog(date, id) {
 }
 
 const STATUS = [['reading', '読んでいる'], ['want', '読みたい'], ['done', '読み終えた']];
+// 本：title, author, genre, status, pages（全ページ）, page（今のページ）, progress（メモ）, startDate, doneDate, goalId
+const bookPct = (b) => (b.status === 'done' ? 100 : Number(b.pages) && Number(b.page) ? Math.min(100, Math.round((Number(b.page) / Number(b.pages)) * 100)) : null);
+const allReadMin = (from, to) => S.readLogs.filter((r) => r.date >= from && r.date <= to).reduce((a, x) => a + (x.minutes || 0), 0);
+const readGoals = () => S.settings.readGoals || [];
+const jpDateY = (d) => `${d.slice(0, 4)}年${jpDate(d)}`;
+
+function readStatsHTML() {
+  const t = today();
+  const yr = t.slice(0, 4);
+  const ms = t.slice(0, 8) + '01';
+  const ws = weekStart(t);
+  const done = S.books.filter((b) => b.status === 'done' && b.doneDate);
+  const doneYear = done.filter((b) => b.doneDate.startsWith(yr));
+  const doneMonth = done.filter((b) => b.doneDate >= ms);
+  const monthsGone = Number(t.slice(5, 7)) - 1 + Number(t.slice(8, 10)) / 31;
+  const perMonth = monthsGone > 0.2 ? Math.round((doneYear.length / monthsGone) * 10) / 10 : null;
+  const spans = done.filter((b) => b.startDate).map((b) => Math.max(1, daysBetween(b.startDate, b.doneDate) + 1));
+  const avgDays = spans.length ? Math.round(spans.reduce((a, b) => a + b, 0) / spans.length) : null;
+  const months = [...Array(12)].map((_, i) => {
+    const d = parseYmd(ms);
+    d.setMonth(d.getMonth() - (11 - i));
+    return ymd(d).slice(0, 7);
+  });
+  const rows = months.map((m) => ({ m, n: done.filter((b) => monthKey(b.doneDate) === m).length, min: S.readLogs.filter((r) => monthKey(r.date) === m).reduce((a, r) => a + (r.minutes || 0), 0) }));
+  const maxN = Math.max(1, ...rows.map((r) => r.n));
+  const noDate = S.books.filter((b) => b.status === 'done' && !b.doneDate).length;
+  return `<div class="card">
+    <h2>読書の記録</h2>
+    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+      <div class="stat"><div class="v">${doneYear.length}冊</div><div class="l">今年読み終えた</div></div>
+      <div class="stat"><div class="v">${doneMonth.length}冊</div><div class="l">今月</div></div>
+      <div class="stat"><div class="v">${perMonth ?? '-'}冊</div><div class="l">月あたり（今年）</div></div>
+      <div class="stat"><div class="v">${minutesLabel(allReadMin(ws, t))}</div><div class="l">今週の読書</div></div>
+      <div class="stat"><div class="v">${minutesLabel(allReadMin(ms, t))}</div><div class="l">今月の読書</div></div>
+      <div class="stat"><div class="v">${avgDays ?? '-'}日</div><div class="l">1冊にかかる日数</div></div>
+    </div>
+    <h3>月ごとに読み終えた冊数</h3>
+    <div class="dbars" style="grid-template-columns:repeat(12,1fr);height:110px">${rows
+      .map((r) => `<div class="dbar${r.m === t.slice(0, 7) ? ' today' : ''}"><span class="n">${r.n || ''}</span><i style="height:${(r.n / maxN) * 70}px"></i><span class="d">${Number(r.m.slice(5))}月</span></div>`)
+      .join('')}</div>
+    <p class="muted" style="margin:6px 0 0">読書時間：${rows.slice(-3).map((r) => `${Number(r.m.slice(5))}月 ${minutesLabel(r.min)}`).join('・')}${noDate ? `。読み終えた日のない本が${noDate}冊あります（本を開いて日付を入れると集計に入ります）` : ''}</p>
+  </div>`;
+}
+
+function goalCardHTML(g) {
+  const t = today();
+  const books = S.books.filter((b) => b.goalId === g.id);
+  const total = books.length;
+  const done = books.filter((b) => b.status === 'done').length;
+  const span = Math.max(1, daysBetween(g.start, g.end) + 1);
+  const gone = Math.min(span, Math.max(0, daysBetween(g.start, t) + 1));
+  const expected = total ? Math.round((total * gone) / span) : 0;
+  const left = total - done;
+  const weeksLeft = Math.max(1, (span - gone) / 7);
+  const perWeek = left > 0 ? Math.round((left / weeksLeft) * 10) / 10 : 0;
+  let finish = '';
+  if (done > 0 && gone > 0 && left > 0) finish = jpDate(addDays(g.start, Math.round((total * gone) / done) - 1));
+  const diff = done - expected;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const expPct = total ? Math.round((expected / total) * 100) : 0;
+  const order = { reading: 0, want: 1, done: 2 };
+  return `<div class="card">
+    <h2>🎯 ${esc(g.name)} <button class="btn ghost sm" data-goaledit="${g.id}">編集</button></h2>
+    <p class="muted" style="margin:0 0 8px">${jpDateY(g.start)} 〜 ${jpDateY(g.end)}（残り${Math.max(0, span - gone)}日）</p>
+    <div class="row" style="justify-content:space-between;align-items:baseline"><b style="font-size:28px">${done} <span class="small">/ ${total}冊</span></b><span class="small" style="color:${diff < 0 ? 'var(--warn)' : 'var(--accent)'}">${total ? (diff >= 0 ? `予定より${diff}冊先` : `予定より${-diff}冊遅れ`) : '本を登録してください'}</span></div>
+    <div class="meter" style="height:14px"><i style="width:${pct}%"></i><b style="position:absolute;top:-3px;bottom:-3px;left:${expPct}%;width:2px;background:var(--ink)"></b></div>
+    <p class="small" style="margin:4px 0 0">黒い線＝今日までに読み終えていたい冊数（${expected}冊）。${left > 0 ? `残り${left}冊、週${perWeek}冊のペースで期限に間に合います。` : total ? '全部読み終えました！' : ''}${finish ? ` このペースなら${finish}ごろ読み終わります。` : ''}</p>
+    ${books
+      .slice()
+      .sort((a, b) => order[a.status] - order[b.status])
+      .map((b) => `<div class="list-item" data-book="${b.id}"><div class="row" style="justify-content:space-between"><span>${b.status === 'done' ? '✓ ' : ''}${esc(b.title)}</span><span class="small muted">${STATUS.find((s) => s[0] === b.status)?.[1] || ''}</span></div></div>`)
+      .join('')}
+    <div class="row" style="margin-top:8px"><button class="btn sub grow" data-goaladd="${g.id}">＋ 本をまとめて追加</button><button class="btn sub grow" data-goalphoto="${g.id}">📷 本棚の写真から</button></div>
+  </div>`;
+}
+
 function renderRead(v) {
   const t = today();
-  const ws = weekStart(t);
-  const group = (st) => S.books.filter((b) => b.status === st);
+  const group = (st) => S.books.filter((b) => b.status === st && (st !== 'want' || !b.goalId));
   const bookRow = (b) => {
     const logs = S.readLogs.filter((r) => r.bookId === b.id);
     const total = logs.reduce((a, r) => a + (r.minutes || 0), 0);
-    return `<div class="list-item"><div class="row" style="justify-content:space-between">
-      <div class="grow" data-book="${b.id}"><b>${esc(b.title)}</b><div class="meta">${esc(b.genre)}${b.progress ? ` ・ ${esc(b.progress)}` : ''}${total ? ` ・ 合計${minutesLabel(total)}` : ''}</div></div>
-      ${b.status === 'reading' ? `<button class="btn sm" data-log="${b.id}">読んだ</button>` : ''}</div></div>`;
+    const pct = bookPct(b);
+    const goal = readGoals().find((g) => g.id === b.goalId);
+    return `<div class="list-item"><div class="row" style="justify-content:space-between;align-items:center">
+      <div class="grow" data-book="${b.id}"><b>${esc(b.title)}</b><div class="meta">${esc(b.genre)}${goal ? ` ・ 🎯${esc(goal.name)}` : ''}${b.pages && b.status !== 'done' ? ` ・ ${b.page || 0}/${b.pages}p` : ''}${total ? ` ・ 合計${minutesLabel(total)}` : ''}${b.status === 'done' && b.doneDate ? ` ・ ${jpDate(b.doneDate)}読了` : ''}</div>
+      ${pct != null && b.status === 'reading' ? `<div class="meter" style="margin-top:6px"><i style="width:${pct}%"></i></div>` : ''}</div>
+      ${b.status === 'reading' ? `<button class="btn sm" data-log="${b.id}" style="margin-left:8px">読んだ</button>` : ''}</div></div>`;
   };
+  const doneList = S.books.filter((b) => b.status === 'done').sort((a, b) => ((a.doneDate || '') < (b.doneDate || '') ? 1 : -1));
   v.innerHTML = `
-    <div class="card">
-      <h2>今週の読書 <span>${minutesLabel(readingMinutes(ws, t))}</span></h2>
-      <p class="muted">15分読んだら「読んだ」を押して、ひとことつぶやきましょう。</p>
-    </div>
-    ${STATUS.map(([st, label]) => `<div class="card"><h2>${label}${st === 'reading' ? ' <button class="btn sub sm" data-addbook>＋ 本を追加</button>' : ''}</h2>
-      ${group(st).map(bookRow).join('') || '<p class="muted">なし</p>'}</div>`).join('')}`;
+    ${readStatsHTML()}
+    ${readGoals().map(goalCardHTML).join('')}
+    <div class="card"><h2>読んでいる <button class="btn sub sm" data-addbook>＋ 本を追加</button></h2>
+      ${group('reading').map(bookRow).join('') || '<p class="muted">なし</p>'}
+      <p class="muted" style="margin:8px 0 0">読んだら「読んだ」を押して、時間とページとひとことを残しましょう。</p></div>
+    <div class="card"><h2>読みたい</h2>${group('want').map(bookRow).join('') || '<p class="muted">なし</p>'}</div>
+    <div class="card"><h2>読み終えた <span class="muted">${doneList.length}冊</span></h2>${doneList.slice(0, 30).map(bookRow).join('') || '<p class="muted">なし</p>'}</div>
+    <button class="btn ghost wide" data-newgoal style="margin-bottom:16px">🎯 読書の目標をつくる（本棚を1年で読む など）</button>`;
   $('[data-addbook]', v).onclick = () => openBook(null);
+  $('[data-newgoal]', v).onclick = () => openReadGoal(null);
   $$('[data-book]', v).forEach((el) => (el.onclick = () => openBook(el.dataset.book)));
   $$('[data-log]', v).forEach((el) => (el.onclick = () => openReadLog(el.dataset.log, t)));
+  $$('[data-goaledit]', v).forEach((el) => (el.onclick = () => openReadGoal(el.dataset.goaledit)));
+  $$('[data-goaladd]', v).forEach((el) => (el.onclick = () => openGoalBulkAdd(el.dataset.goaladd)));
+  $$('[data-goalphoto]', v).forEach((el) => (el.onclick = () => openGoalPhoto(el.dataset.goalphoto)));
+}
+
+function openReadGoal(id) {
+  const t = today();
+  const existing = readGoals().find((g) => g.id === id);
+  const g = existing ? { ...existing } : { id: uid(), name: '娘たちの本棚', start: t, end: addDays(t, 364) };
+  const sheet = openSheet(existing ? '目標を編集' : '読書の目標をつくる', `
+    <label class="field"><span>目標の名前</span><input type="text" id="gl-name" value="${esc(g.name)}" placeholder="例：娘たちの本棚"></label>
+    <div class="row">
+      <label class="field grow"><span>始める日</span><input type="date" id="gl-start" value="${g.start}"></label>
+      <label class="field grow"><span>読み終える日</span><input type="date" id="gl-end" value="${g.end}"></label>
+    </div>
+    <p class="muted">保存したら「＋ 本をまとめて追加」か「📷 本棚の写真から」で、対象の本を登録します。冊数と期限から、今日までに読み終えていたい冊数と、必要なペースを出します。</p>
+    <div class="row"><button class="btn grow" id="gl-save">保存</button>${existing ? '<button class="btn ghost" id="gl-del">目標を消す</button>' : ''}</div>`);
+  $('#gl-save', sheet).onclick = () => {
+    g.name = $('#gl-name', sheet).value.trim() || '読書の目標';
+    g.start = $('#gl-start', sheet).value || t;
+    g.end = $('#gl-end', sheet).value || addDays(g.start, 364);
+    if (g.end < g.start) return toast('読み終える日を始める日より後にしてください');
+    const list = readGoals().filter((x) => x.id !== g.id);
+    S.settings.readGoals = [...list, g];
+    save('settings');
+    closeSheet();
+    toast('目標を保存しました');
+    render();
+  };
+  $('#gl-del', sheet)?.addEventListener('click', () => {
+    if (!confirm('この目標を消しますか？（本と読書の記録は残ります）')) return;
+    S.settings.readGoals = readGoals().filter((x) => x.id !== g.id);
+    S.books.forEach((b) => b.goalId === g.id && delete b.goalId);
+    save('settings');
+    save('books');
+    closeSheet();
+    render();
+  });
+}
+
+function addGoalBooks(goalId, items, genre) {
+  const have = new Set(S.books.map((b) => b.title.trim()));
+  let n = 0;
+  for (const it of items) {
+    const title = it.title.trim();
+    if (!title) continue;
+    const same = S.books.find((b) => b.title.trim() === title);
+    if (same) {
+      same.goalId = goalId;
+      continue;
+    }
+    if (have.has(title)) continue;
+    S.books.push({ id: uid(), title, author: it.author || '', genre, status: 'want', progress: '', goalId });
+    have.add(title);
+    n++;
+  }
+  save('books');
+  return n;
+}
+
+function openGoalBulkAdd(goalId) {
+  const g = readGoals().find((x) => x.id === goalId);
+  const sheet = openSheet(`${esc(g.name)}に本を追加`, `
+    <p class="muted">1行に1冊、タイトルを書いてください。すでに登録してある本は、この目標に入るだけで重複しません。</p>
+    <textarea id="ga-text" style="min-height:220px" placeholder="例：&#10;ハリー・ポッターと賢者の石&#10;モモ&#10;星の王子さま"></textarea>
+    <h3>ジャンル</h3>${choicesHTML('ga-genre', GENRES.map((x) => [x, x]), '娘と共通')}
+    <button class="btn wide" id="ga-save" style="margin-top:10px">追加</button>`);
+  bindChoices(sheet, 'ga-genre', () => {});
+  $('#ga-save', sheet).onclick = () => {
+    const items = $('#ga-text', sheet).value.split('\n').map((x) => ({ title: x }));
+    const n = addGoalBooks(goalId, items, picked(sheet, 'ga-genre') || '娘と共通');
+    closeSheet();
+    toast(`${n}冊を追加しました`);
+    render();
+  };
+}
+
+function openGoalPhoto(goalId) {
+  const g = readGoals().find((x) => x.id === goalId);
+  const PROMPT = `この写真は家の本棚です。背表紙から本のタイトル（わかれば著者も）を読み取って、JSONだけを \`\`\`json のコードブロック1つで出してください。シリーズは巻ごとに1冊ずつ。読み取れないものは入れないでください。\n\n[{"title":"","author":""}]`;
+  let rows = [];
+  const draw = () => {
+    const sheet = openSheet(`${esc(g.name)}：写真から追加`, `
+      <div class="card">
+        <p class="muted" style="margin:0 0 8px">① を押してClaudeのアプリに本棚の写真と一緒に送り、返事のコード欄をコピーして ② を押します。何枚かに分けて撮っても大丈夫です（重複は追加されません）。</p>
+        <div class="row"><button type="button" class="btn sub grow" id="gp-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="gp-paste">② 貼り付ける</button></div>
+      </div>
+      ${
+        rows.length
+          ? `<h3>追加する本（${rows.length}冊）</h3>${rows
+              .map((r, i) => `<label class="row" style="gap:8px;padding:4px 0"><input type="checkbox" data-gp="${i}" checked style="width:22px;height:22px;accent-color:var(--accent)"> <input type="text" data-gpt="${i}" value="${esc(r.title)}" class="grow"></label>`)
+              .join('')}<button class="btn wide" id="gp-save" style="margin-top:8px">チェックした本を追加</button>`
+          : ''
+      }`);
+    $('#gp-copy', sheet).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(PROMPT);
+        toast('コピーしました。Claudeのアプリに写真と一緒に貼り付けてください', 4000);
+      } catch {
+        toast('自動でコピーできませんでした', 3000);
+      }
+    };
+    $('#gp-paste', sheet).onclick = async () => {
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        text = prompt('Claudeの返事を貼り付けてください') || '';
+      }
+      try {
+        const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+        const body = block ? block[1] : text;
+        const arr = JSON.parse(body.slice(body.indexOf('['), body.lastIndexOf(']') + 1));
+        rows = arr.map((x) => ({ title: String(x.title || '').trim(), author: String(x.author || '').trim() })).filter((x) => x.title);
+        if (!rows.length) return toast('本が見つかりませんでした');
+        draw();
+      } catch {
+        toast('まとめの部分が見つかりませんでした。返事の最後のコード欄をコピーしてください', 5000);
+      }
+    };
+    $('#gp-save', sheet)?.addEventListener('click', () => {
+      const items = rows.map((r, i) => ({ ...r, title: $(`[data-gpt="${i}"]`, sheet).value })).filter((_, i) => $(`[data-gp="${i}"]`, sheet).checked);
+      const n = addGoalBooks(goalId, items, '娘と共通');
+      closeSheet();
+      toast(`${n}冊を追加しました`);
+      render();
+    });
+  };
+  draw();
 }
 
 function openReadPicker(date) {
@@ -1745,25 +2142,56 @@ function openReadPicker(date) {
 function openReadLog(bookId, date) {
   const b = bookOf(bookId);
   const isEn = b.genre === '洋書';
+  const big = 'font-size:20px;padding:10px 12px';
   const sheet = openSheet(esc(b.title), `
     <label class="field"><span>日付</span><input type="date" id="r-date" value="${date || today()}"></label>
-    <div class="row">${choicesHTML('rmin', [10, 15, 20, 30, 45, 60].map((m) => [String(m), `${m}分`]), '15')}
-      <input type="number" inputmode="numeric" class="num" id="r-min" value="15"> 分</div>
-    <label class="field"><span>どこまで読んだ？（任意）</span><input type="text" id="r-prog" value="${esc(b.progress || '')}" placeholder="例：p.120、第3章まで"></label>
-    <label class="field"><span class="row" style="justify-content:space-between">ひとことつぶやき <span>${isEn ? voiceBtn('r-note', 'en-US') + ' ' : ''}${voiceBtn('r-note')}</span></span>
-      <textarea id="r-note" placeholder="心に残ったこと、感じたこと"></textarea></label>
+    <h3>読んだ時間</h3>
+    ${choicesHTML('rmin', [10, 15, 20, 30, 45, 60].map((m) => [String(m), `${m}分`]), '15')}
+    <div class="row" style="align-items:center;gap:8px;margin-top:8px"><input type="number" inputmode="numeric" id="r-min" value="15" style="width:120px;${big}"><span>分</span></div>
+    <h3>どこまで読んだ？</h3>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>今のページ</span><input type="number" inputmode="numeric" id="r-page" value="${esc(b.page || '')}" placeholder="例 120" style="${big}"></label>
+      <label class="field grow"><span>全ページ</span><input type="number" inputmode="numeric" id="r-pages" value="${esc(b.pages || '')}" placeholder="例 350" style="${big}"></label>
+    </div>
+    <div class="meter" style="height:12px"><i id="r-bar" style="width:${bookPct(b) || 0}%"></i></div>
+    <p class="small" id="r-left" style="margin:2px 0 8px"></p>
+    <label class="field"><span>章・メモ（任意）</span><input type="text" id="r-prog" value="${esc(b.progress || '')}" placeholder="例：第3章まで"></label>
+    <label class="field"><span class="row" style="justify-content:space-between">ひとこと（心に残ったこと） <span>${isEn ? voiceBtn('r-note', 'en-US') + ' ' : ''}${voiceBtn('r-note')}</span></span>
+      <textarea id="r-note" style="min-height:120px" placeholder="心に残ったこと、感じたこと"></textarea></label>
+    <label class="row" style="gap:10px;margin:6px 0 12px"><input type="checkbox" id="r-done" style="width:24px;height:24px;accent-color:var(--accent)"> <b>この本を読み終えた</b></label>
     <button class="btn wide" id="r-save">記録</button>
     <button class="btn sub wide" id="r-cap" style="margin-top:8px">📷 線を引いたページを取り込む</button>
     ${isEn ? '<p class="muted">洋書の時間は英語の時間にも入ります。</p>' : ''}`);
+  const upd = () => {
+    const pg = Number($('#r-page', sheet).value);
+    const all = Number($('#r-pages', sheet).value);
+    const pct = pg && all ? Math.min(100, Math.round((pg / all) * 100)) : 0;
+    $('#r-bar', sheet).style.width = pct + '%';
+    $('#r-left', sheet).textContent = pg && all ? `${pct}%・あと${Math.max(0, all - pg)}ページ` : 'ページを入れると、進み具合が出ます';
+    if (pg && all && pg >= all) $('#r-done', sheet).checked = true;
+  };
+  $('#r-page', sheet).oninput = upd;
+  $('#r-pages', sheet).oninput = upd;
+  upd();
   $('#r-cap', sheet).onclick = () => openPageCapture(isEn ? 'en' : 'ja', bookId);
   bindChoices(sheet, 'rmin', (m) => m && ($('#r-min', sheet).value = m));
   $('#r-save', sheet).onclick = () => {
-    S.readLogs.push({ id: uid(), created: Date.now(), date: $('#r-date', sheet).value || today(), bookId, minutes: Number($('#r-min', sheet).value) || 0, note: $('#r-note', sheet).value });
+    const d = $('#r-date', sheet).value || today();
+    const pg = $('#r-page', sheet).value;
+    S.readLogs.push({ id: uid(), created: Date.now(), date: d, bookId, minutes: Number($('#r-min', sheet).value) || 0, page: pg ? Number(pg) : '', note: $('#r-note', sheet).value });
     b.progress = $('#r-prog', sheet).value;
+    if (pg) b.page = Number(pg);
+    if ($('#r-pages', sheet).value) b.pages = Number($('#r-pages', sheet).value);
+    if (!b.startDate) b.startDate = d;
+    const fin = $('#r-done', sheet).checked;
+    if (fin) {
+      b.status = 'done';
+      b.doneDate = d;
+    }
     save('readLogs');
     save('books');
     closeSheet();
-    toast('記録しました。積み重なっています');
+    toast(fin ? `読み終えました！今年${S.books.filter((x) => x.status === 'done' && (x.doneDate || '').startsWith(d.slice(0, 4))).length}冊目です` : '記録しました。積み重なっています');
     render();
   };
 }
@@ -1771,22 +2199,50 @@ function openReadLog(bookId, date) {
 function openBook(id) {
   const existing = id ? bookOf(id) : null;
   const b = existing ? structuredClone(existing) : { id: uid(), title: '', genre: '小説', status: 'reading', progress: '' };
-  const logs = existing ? S.readLogs.filter((r) => r.bookId === id).sort((a, c) => a.created - c.created) : [];
+  const logs = existing ? S.readLogs.filter((r) => r.bookId === id).sort((a, c) => (a.date < c.date ? 1 : a.date > c.date ? -1 : c.created - a.created)) : [];
+  const total = logs.reduce((a, r) => a + (r.minutes || 0), 0);
+  const goals = readGoals();
   const sheet = openSheet(existing ? '本の記録' : '本を追加', `
     <label class="field"><span>タイトル</span><input type="text" id="bk-title" value="${esc(b.title)}"></label>
+    <label class="field"><span>著者（任意）</span><input type="text" id="bk-author" value="${esc(b.author || '')}"></label>
     <h3>ジャンル</h3>${choicesHTML('genre', GENRES.map((g) => [g, g]), b.genre)}
     <h3>状態</h3>${choicesHTML('status', STATUS, b.status)}
-    <label class="field"><span>どこまで読んだか</span><input type="text" id="bk-prog" value="${esc(b.progress)}"></label>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>今のページ</span><input type="number" inputmode="numeric" id="bk-page" value="${esc(b.page || '')}"></label>
+      <label class="field grow"><span>全ページ</span><input type="number" inputmode="numeric" id="bk-pages" value="${esc(b.pages || '')}"></label>
+    </div>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>読み始めた日</span><input type="date" id="bk-start" value="${esc(b.startDate || '')}"></label>
+      <label class="field grow"><span>読み終えた日</span><input type="date" id="bk-done" value="${esc(b.doneDate || '')}"></label>
+    </div>
+    <label class="field"><span>章・メモ</span><input type="text" id="bk-prog" value="${esc(b.progress || '')}"></label>
+    ${goals.length ? `<label class="field"><span>目標</span><select id="bk-goal"><option value="">（なし）</option>${goals.map((g) => `<option value="${g.id}" ${b.goalId === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>` : ''}
     <div class="row"><button class="btn grow" id="bk-save">保存</button>${existing ? '<button class="btn ghost" id="bk-del">削除</button>' : ''}</div>
-    ${logs.length ? `<div class="card" style="margin-top:12px"><h2>つぶやきの記録</h2>${logs.map((r) => `<div class="list-item"><div class="meta">${jpDate(r.date)}・${r.minutes}分</div>${esc(r.note || '（つぶやきなし）')}</div>`).join('')}</div>` : ''}`);
+    ${
+      logs.length
+        ? `<div class="card" style="margin-top:12px"><h2>読んだ記録 <span class="muted">${logs.length}回・${minutesLabel(total)}</span></h2>${logs
+            .map(
+              (r) => `<div class="list-item"><div class="row" style="justify-content:space-between"><b>${jpDate(r.date)}</b><span class="small">${r.minutes}分${r.page ? `・p.${r.page}まで` : ''}</span></div>${r.note ? `<p style="margin:6px 0 0;white-space:pre-wrap;line-height:1.7">${esc(r.note)}</p>` : '<p class="muted" style="margin:4px 0 0">（ひとことなし）</p>'}</div>`
+            )
+            .join('')}</div>`
+        : ''
+    }`);
   bindChoices(sheet, 'genre', () => {});
   bindChoices(sheet, 'status', () => {});
   $('#bk-save', sheet).onclick = () => {
     b.title = $('#bk-title', sheet).value.trim();
     if (!b.title) return toast('タイトルを入れてください');
+    b.author = $('#bk-author', sheet).value.trim();
     b.genre = picked(sheet, 'genre') || 'そのほか';
     b.status = picked(sheet, 'status') || 'reading';
     b.progress = $('#bk-prog', sheet).value;
+    b.page = $('#bk-page', sheet).value ? Number($('#bk-page', sheet).value) : '';
+    b.pages = $('#bk-pages', sheet).value ? Number($('#bk-pages', sheet).value) : '';
+    b.startDate = $('#bk-start', sheet).value;
+    b.doneDate = $('#bk-done', sheet).value;
+    if (b.status === 'done' && !b.doneDate) b.doneDate = today();
+    if (b.status === 'reading' && !b.startDate) b.startDate = today();
+    if ($('#bk-goal', sheet)) b.goalId = $('#bk-goal', sheet).value || undefined;
     const i = S.books.findIndex((x) => x.id === b.id);
     if (i >= 0) S.books[i] = b;
     else S.books.push(b);
