@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 73; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 74; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -167,7 +167,12 @@ const ENG_KINDS = [
   ['other', 'その他', []],
 ];
 const SKILLS = ['読む', '聞く', '話す', '書く'];
-const GENRES = ['小説', 'AI・テクノロジー', '洋書', '娘と共通', 'そのほか'];
+const GENRES_BASE = ['娘と共通', '小説', '児童書', '絵本', 'エッセイ', 'ビジネス・自己啓発', 'AI・テクノロジー', '歯科・医学', '歴史', '科学', '洋書', 'マンガ', 'そのほか'];
+const GENRES = GENRES_BASE; // 前の呼び方のため
+const allGenres = () => [...GENRES_BASE, ...(S.settings.extraGenres || [])];
+// ジャンルは複数（b.genres）。前の記録の b.genre だけのものも読む
+const bookGenres = (b) => (b?.genres && b.genres.length ? b.genres : [b?.genre].filter(Boolean));
+const isYosho = (b) => bookGenres(b).includes('洋書');
 const URGE_IDEAS = [
   '単語を3つ見直す（学び → 言葉）',
   '本を15分だけ読む',
@@ -761,7 +766,7 @@ function focusGo(act) {
   }
   // 読書：目標の本（娘たちと共通）を優先
   const goalIds = new Set(readGoals().map((g) => g.id));
-  const pick = S.books.filter((b) => b.status === 'reading' && (goalIds.has(b.goalId) || b.genre === '娘と共通'));
+  const pick = S.books.filter((b) => b.status === 'reading' && (goalIds.has(b.goalId) || bookGenres(b).includes('娘と共通')));
   if (pick.length === 1) return openReadLog(pick[0].id, today());
   if (pick.length > 1) {
     const sheet = openSheet('どの本を読みましたか？', pick.map((b) => `<button class="btn sub wide" style="margin-bottom:8px" data-log="${b.id}">${esc(b.title)}</button>`).join(''));
@@ -1831,7 +1836,7 @@ function addDaysYmd(s, n) {
 function englishMinutes(from, to) {
   const inRange = (x) => x.date >= from && x.date <= to;
   const eng = S.engLogs.filter(inRange).reduce((a, x) => a + (x.minutes || 0), 0);
-  const yosho = S.readLogs.filter((r) => inRange(r) && bookOf(r.bookId)?.genre === '洋書').reduce((a, x) => a + (x.minutes || 0), 0);
+  const yosho = S.readLogs.filter((r) => inRange(r) && isYosho(bookOf(r.bookId))).reduce((a, x) => a + (x.minutes || 0), 0);
   return eng + yosho + drillDays(from, to).min;
 }
 function drillCardHTML(t, ws) {
@@ -1852,7 +1857,7 @@ function drillCardHTML(t, ws) {
     <a class="btn sub wide" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box" href="${DRILL_URL}">単語ドリルを開く</a></div>`;
 }
 function readingMinutes(from, to) {
-  return S.readLogs.filter((r) => r.date >= from && r.date <= to && bookOf(r.bookId)?.genre !== '洋書').reduce((a, x) => a + (x.minutes || 0), 0);
+  return S.readLogs.filter((r) => r.date >= from && r.date <= to && !isYosho(bookOf(r.bookId))).reduce((a, x) => a + (x.minutes || 0), 0);
 }
 const bookOf = (id) => S.books.find((b) => b.id === id);
 
@@ -1877,7 +1882,7 @@ function renderEng(v) {
   const weekMin = englishMinutes(ws, t);
   const skills = {};
   S.engLogs.filter((x) => x.date >= ws).forEach((x) => (x.skills || []).forEach((s) => (skills[s] = (skills[s] || 0) + (x.minutes || 0))));
-  S.readLogs.filter((r) => r.date >= ws && bookOf(r.bookId)?.genre === '洋書').forEach((r) => (skills['読む'] = (skills['読む'] || 0) + (r.minutes || 0)));
+  S.readLogs.filter((r) => r.date >= ws && isYosho(bookOf(r.bookId))).forEach((r) => (skills['読む'] = (skills['読む'] || 0) + (r.minutes || 0)));
   const recent = [...S.engLogs].sort((a, b) => b.created - a.created).slice(0, 20);
 
   v.innerHTML = `
@@ -2042,8 +2047,8 @@ function renderRead(v) {
     const pct = bookPct(b);
     const goal = readGoals().find((g) => g.id === b.goalId);
     return `<div class="list-item"><div class="row" style="justify-content:space-between;align-items:center">
-      <div class="grow" data-book="${b.id}"><b>${esc(b.title)}</b><div class="meta">${esc(b.genre)}${goal ? ` ・ 🎯${esc(goal.name)}` : ''}${b.pages && b.status !== 'done' ? ` ・ ${b.page || 0}/${b.pages}p` : ''}${total ? ` ・ 合計${minutesLabel(total)}` : ''}${b.status === 'done' && b.doneDate ? ` ・ ${jpDate(b.doneDate)}読了` : ''}</div>
-      ${pct != null && b.status === 'reading' ? `<div class="meter" style="margin-top:6px"><i style="width:${pct}%"></i></div>` : ''}</div>
+      <div class="grow" data-book="${b.id}"><b>${esc(b.title)}</b><div class="meta">${esc(bookGenres(b).join('・'))}${goal ? ` ・ 🎯${esc(goal.name)}` : ''}${b.pages && b.status !== 'done' ? ` ・ ${b.page || 0}/${b.pages}p` : ''}${total ? ` ・ 合計${minutesLabel(total)}` : ''}${b.status === 'done' && b.doneDate ? ` ・ ${jpDate(b.doneDate)}読了` : ''}</div>
+      ${pct != null && b.status === 'reading' ? `<div class="meter" style="margin-top:6px"><i style="width:${pct}%"></i></div>` : ''}${b.review && b.status === 'done' ? `<div class="small" style="margin-top:4px;color:var(--ink)">「${esc(b.review.split('\n')[0].slice(0, 40))}${b.review.length > 40 ? '…' : ''}」</div>` : ''}</div>
       ${b.status === 'reading' ? `<button class="btn sm" data-log="${b.id}" style="margin-left:8px">読んだ</button>` : ''}</div></div>`;
   };
   const doneList = S.books.filter((b) => b.status === 'done').sort((a, b) => ((a.doneDate || '') < (b.doneDate || '') ? 1 : -1));
@@ -2112,7 +2117,8 @@ function addGoalBooks(goalId, items, genre) {
       continue;
     }
     if (have.has(title)) continue;
-    S.books.push({ id: uid(), title, author: it.author || '', genre, status: 'want', progress: '', goalId });
+    const gs = Array.isArray(genre) ? genre : [genre];
+    S.books.push({ id: uid(), title, author: it.author || '', genre: gs[0], genres: gs, status: 'want', progress: '', goalId });
     have.add(title);
     n++;
   }
@@ -2125,12 +2131,11 @@ function openGoalBulkAdd(goalId) {
   const sheet = openSheet(`${esc(g.name)}に本を追加`, `
     <p class="muted">1行に1冊、タイトルを書いてください。すでに登録してある本は、この目標に入るだけで重複しません。</p>
     <textarea id="ga-text" style="min-height:220px" placeholder="例：&#10;ハリー・ポッターと賢者の石&#10;モモ&#10;星の王子さま"></textarea>
-    <h3>ジャンル</h3>${choicesHTML('ga-genre', GENRES.map((x) => [x, x]), '娘と共通')}
+    <h3>ジャンル（いくつでも）</h3>${multiHTML('ga-genre', allGenres(), ['娘と共通'])}
     <button class="btn wide" id="ga-save" style="margin-top:10px">追加</button>`);
-  bindChoices(sheet, 'ga-genre', () => {});
   $('#ga-save', sheet).onclick = () => {
     const items = $('#ga-text', sheet).value.split('\n').map((x) => ({ title: x }));
-    const n = addGoalBooks(goalId, items, picked(sheet, 'ga-genre') || '娘と共通');
+    const n = addGoalBooks(goalId, items, readMulti(sheet, 'ga-genre').length ? readMulti(sheet, 'ga-genre') : ['娘と共通']);
     closeSheet();
     toast(`${n}冊を追加しました`);
     render();
@@ -2200,7 +2205,7 @@ function openReadPicker(date) {
 
 function openReadLog(bookId, date) {
   const b = bookOf(bookId);
-  const isEn = b.genre === '洋書';
+  const isEn = isYosho(b);
   const big = 'font-size:20px;padding:10px 12px';
   const sheet = openSheet(esc(b.title), `
     <label class="field"><span>日付</span><input type="date" id="r-date" value="${date || today()}"></label>
@@ -2216,8 +2221,10 @@ function openReadLog(bookId, date) {
     <p class="small" id="r-left" style="margin:2px 0 8px"></p>
     <label class="field"><span>章・メモ（任意）</span><input type="text" id="r-prog" value="${esc(b.progress || '')}" placeholder="例：第3章まで"></label>
     <label class="field"><span class="row" style="justify-content:space-between">ひとこと（心に残ったこと） <span>${isEn ? voiceBtn('r-note', 'en-US') + ' ' : ''}${voiceBtn('r-note')}</span></span>
-      <textarea id="r-note" style="min-height:120px" placeholder="心に残ったこと、感じたこと"></textarea></label>
-    <label class="row" style="gap:10px;margin:6px 0 12px"><input type="checkbox" id="r-done" style="width:24px;height:24px;accent-color:var(--accent)"> <b>この本を読み終えた</b></label>
+      <textarea id="r-note" rows="8" style="min-height:200px;line-height:1.7" placeholder="心に残ったこと、感じたこと、気づいたこと（何行でも）"></textarea></label>
+    <label class="row" style="gap:10px;margin:6px 0 4px"><input type="checkbox" id="r-done" style="width:24px;height:24px;accent-color:var(--accent)"> <b>この本を読み終えた</b></label>
+    <label class="field" id="r-revbox" style="display:none"><span>読み終えての感想（本全体）</span><textarea id="r-review" rows="8" style="min-height:200px;line-height:1.7" placeholder="この本で一番心に残ったこと、娘たちと話したいこと など">${esc(b.review || '')}</textarea></label>
+    <div style="height:8px"></div>
     <button class="btn wide" id="r-save">記録</button>
     <button class="btn sub wide" id="r-cap" style="margin-top:8px">📷 線を引いたページを取り込む</button>
     ${isEn ? '<p class="muted">洋書の時間は英語の時間にも入ります。</p>' : ''}`);
@@ -2228,7 +2235,9 @@ function openReadLog(bookId, date) {
     $('#r-bar', sheet).style.width = pct + '%';
     $('#r-left', sheet).textContent = pg && all ? `${pct}%・あと${Math.max(0, all - pg)}ページ` : 'ページを入れると、進み具合が出ます';
     if (pg && all && pg >= all) $('#r-done', sheet).checked = true;
+    $('#r-revbox', sheet).style.display = $('#r-done', sheet).checked ? '' : 'none';
   };
+  $('#r-done', sheet).onchange = upd;
   $('#r-page', sheet).oninput = upd;
   $('#r-pages', sheet).oninput = upd;
   upd();
@@ -2246,6 +2255,7 @@ function openReadLog(bookId, date) {
     if (fin) {
       b.status = 'done';
       b.doneDate = d;
+      b.review = $('#r-review', sheet).value;
     }
     save('readLogs');
     save('books');
@@ -2264,7 +2274,8 @@ function openBook(id) {
   const sheet = openSheet(existing ? '本の記録' : '本を追加', `
     <label class="field"><span>タイトル</span><input type="text" id="bk-title" value="${esc(b.title)}"></label>
     <label class="field"><span>著者（任意）</span><input type="text" id="bk-author" value="${esc(b.author || '')}"></label>
-    <h3>ジャンル</h3>${choicesHTML('genre', GENRES.map((g) => [g, g]), b.genre)}
+    <h3>ジャンル（いくつでも選べます）</h3>${multiHTML('genre', [...new Set([...allGenres(), ...bookGenres(b)])], bookGenres(b))}
+    <div class="row" style="gap:8px;margin-top:6px"><input type="text" id="bk-newgenre" placeholder="ほかのジャンルを追加（例：哲学）" class="grow"><button type="button" class="btn sub sm" id="bk-addgenre">追加</button></div>
     <h3>状態</h3>${choicesHTML('status', STATUS, b.status)}
     <div class="row" style="gap:10px">
       <label class="field grow"><span>今のページ</span><input type="number" inputmode="numeric" id="bk-page" value="${esc(b.page || '')}"></label>
@@ -2275,6 +2286,7 @@ function openBook(id) {
       <label class="field grow"><span>読み終えた日</span><input type="date" id="bk-done" value="${esc(b.doneDate || '')}"></label>
     </div>
     <label class="field"><span>章・メモ</span><input type="text" id="bk-prog" value="${esc(b.progress || '')}"></label>
+    <label class="field"><span>感想（本全体）</span><textarea id="bk-review" rows="8" style="min-height:200px;line-height:1.7" placeholder="読み終えての感想、心に残ったこと、娘たちと話したいこと">${esc(b.review || '')}</textarea></label>
     ${goals.length ? `<label class="field"><span>目標</span><select id="bk-goal"><option value="">（なし）</option>${goals.map((g) => `<option value="${g.id}" ${b.goalId === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>` : ''}
     <div class="row"><button class="btn grow" id="bk-save">保存</button>${existing ? '<button class="btn ghost" id="bk-del">削除</button>' : ''}</div>
     ${
@@ -2286,13 +2298,27 @@ function openBook(id) {
             .join('')}</div>`
         : ''
     }`);
-  bindChoices(sheet, 'genre', () => {});
   bindChoices(sheet, 'status', () => {});
+  $('#bk-addgenre', sheet).onclick = () => {
+    const g = $('#bk-newgenre', sheet).value.trim();
+    if (!g) return;
+    if (!allGenres().includes(g)) {
+      S.settings.extraGenres = [...(S.settings.extraGenres || []), g];
+      save('settings');
+    }
+    const box = $('[data-multi="genre"]', sheet);
+    if (!$$('.choice', box).some((x) => x.dataset.v === g)) box.insertAdjacentHTML('beforeend', `<button type="button" class="choice on" data-v="${esc(g)}">${esc(g)}</button>`);
+    else $$('.choice', box).find((x) => x.dataset.v === g).classList.add('on');
+    $('#bk-newgenre', sheet).value = '';
+  };
   $('#bk-save', sheet).onclick = () => {
     b.title = $('#bk-title', sheet).value.trim();
     if (!b.title) return toast('タイトルを入れてください');
     b.author = $('#bk-author', sheet).value.trim();
-    b.genre = picked(sheet, 'genre') || 'そのほか';
+    b.genres = readMulti(sheet, 'genre');
+    if (!b.genres.length) b.genres = ['そのほか'];
+    b.genre = b.genres[0];
+    b.review = $('#bk-review', sheet).value;
     b.status = picked(sheet, 'status') || 'reading';
     b.progress = $('#bk-prog', sheet).value;
     b.page = $('#bk-page', sheet).value ? Number($('#bk-page', sheet).value) : '';
@@ -4529,7 +4555,7 @@ function parseChatReply(text) {
 }
 
 function openPageCapture(lang = 'en', bookId = null) {
-  const books = S.books.filter((b) => (lang === 'en' ? b.genre === '洋書' : b.genre !== '洋書') && b.status !== 'done');
+  const books = S.books.filter((b) => (lang === 'en' ? isYosho(b) : !isYosho(b)) && b.status !== 'done');
   const sheet = openSheet(lang === 'en' ? '洋書のページを取り込む' : '本のページを取り込む', `
     <label class="field"><span>本</span><select id="pc-book"><option value="">（選ばない）</option>${books
       .map((b) => `<option value="${b.id}" ${b.id === bookId ? 'selected' : ''}>${esc(b.title)}</option>`)
