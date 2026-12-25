@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 76; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 77; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -1971,6 +1971,22 @@ const allReadMin = (from, to) => S.readLogs.filter((r) => r.date >= from && r.da
 const readGoals = () => S.settings.readGoals || [];
 const jpDateY = (d) => `${d.slice(0, 4)}年${jpDate(d)}`;
 
+// 週ごとの棒（直近12週、月曜はじまり）。fn(週の始まり, 週の終わり) が値、fmt が棒の上の表示
+const last12Weeks = () => {
+  const ws = weekStart(today());
+  return [...Array(12)].map((_, i) => addDays(ws, -7 * (11 - i)));
+};
+function weekBarsHTML(fn, fmt = (x) => x || '') {
+  const weeks = last12Weeks();
+  const vals = weeks.map((w) => fn(w, addDays(w, 6)));
+  const max = Math.max(1, ...vals);
+  const cur = weekStart(today());
+  return `<div class="dbars" style="grid-template-columns:repeat(12,1fr);height:104px">${weeks
+    .map((w, i) => `<div class="dbar${w === cur ? ' today' : ''}"><span class="n">${fmt(vals[i])}</span><i style="height:${(vals[i] / max) * 60}px"></i><span class="d">${i % 2 === 1 || w === cur ? `${Number(w.slice(5, 7))}/${Number(w.slice(8))}` : ''}</span></div>`)
+    .join('')}</div>`;
+}
+const WEEK_NOTE = '<p class="muted" style="margin:2px 0 0">下の日付は週の始まり（月曜）。いちばん右が今週です。</p>';
+
 function readStatsHTML() {
   const t = today();
   const yr = t.slice(0, 4);
@@ -1997,7 +2013,7 @@ function readStatsHTML() {
     <h2>読書の記録</h2>
     <div class="stats" style="grid-template-columns:repeat(3,1fr)">
       <div class="stat"><div class="v">${doneYear.length}冊</div><div class="l">今年読み終えた</div></div>
-      <div class="stat"><div class="v">${doneMonth.length}冊</div><div class="l">今月</div></div>
+      <div class="stat"><div class="v">${doneMonth.length}冊</div><div class="l">今月（今週${done.filter((x) => x.doneDate >= ws).length}冊）</div></div>
       <div class="stat"><div class="v">${perMonth ?? '-'}冊</div><div class="l">月あたり（今年）</div></div>
       <div class="stat"><div class="v">${minutesLabel(allReadMin(ws, t))}</div><div class="l">今週の読書</div></div>
       <div class="stat"><div class="v">${minutesLabel(allReadMin(ms, t))}</div><div class="l">今月の読書</div></div>
@@ -2006,6 +2022,11 @@ function readStatsHTML() {
       <div class="stat"><div class="v">${minutesLabel(allReadMin(t.slice(0, 4) + '-01-01', t))}</div><div class="l">今年の読書時間</div></div>
       <div class="stat"><div class="v">${S.books.filter((b) => b.status === 'reading').length}冊</div><div class="l">読んでいる本</div></div>
     </div>
+    <h3>週ごとに読み終えた冊数</h3>
+    ${weekBarsHTML((a, b) => done.filter((x) => x.doneDate >= a && x.doneDate <= b).length)}
+    <h3>週ごとの読書時間（時間）</h3>
+    ${weekBarsHTML((a, b) => allReadMin(a, b), (m) => (m ? `${Math.round((m / 60) * 10) / 10}` : ''))}
+    ${WEEK_NOTE}
     <h3>月ごとに読み終えた冊数</h3>
     <div class="dbars" style="grid-template-columns:repeat(12,1fr);height:110px">${rows
       .map((r) => `<div class="dbar${r.m === t.slice(0, 7) ? ' today' : ''}"><span class="n">${r.n || ''}</span><i style="height:${(r.n / maxN) * 70}px"></i><span class="d">${Number(r.m.slice(5))}月</span></div>`)
@@ -5095,10 +5116,14 @@ function paperStatsHTML() {
   const max = Math.max(1, ...per);
   return `<div class="stats" style="grid-template-columns:repeat(3,1fr);margin-top:8px">
       <div class="stat"><div class="v">${done.filter((p) => p.readOn.startsWith(yr)).length}件</div><div class="l">今年読んだ</div></div>
-      <div class="stat"><div class="v">${done.filter((p) => p.readOn >= addDays(t, -6)).length}件</div><div class="l">この7日</div></div>
+      <div class="stat"><div class="v">${done.filter((p) => p.readOn >= weekStart(t)).length}件</div><div class="l">今週</div></div>
       <div class="stat"><div class="v">${S.papers.filter((p) => p.status === 'done').length}件</div><div class="l">これまで</div></div>
     </div>
-    <div class="dbars" style="grid-template-columns:repeat(12,1fr);height:100px;margin-top:10px">${months
+    <h3>週ごとに読んだ件数</h3>
+    ${weekBarsHTML((a, b) => done.filter((p) => p.readOn >= a && p.readOn <= b).length)}
+    ${WEEK_NOTE}
+    <h3>月ごとに読んだ件数</h3>
+    <div class="dbars" style="grid-template-columns:repeat(12,1fr);height:100px">${months
       .map((m, i) => `<div class="dbar${m === t.slice(0, 7) ? ' today' : ''}"><span class="n">${per[i] || ''}</span><i style="height:${(per[i] / max) * 60}px"></i><span class="d">${Number(m.slice(5))}月</span></div>`)
       .join('')}</div>`;
 }
