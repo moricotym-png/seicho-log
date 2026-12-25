@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 75; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 76; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -4980,6 +4980,129 @@ function parsePaperReply(text) {
   return d.paper || d;
 }
 
+// 何枚かの写真をまとめて読み取って、一度に登録する（読んだものは「読了」として数える）
+const PAPER_BATCH_PROMPT = `この写真（何枚か）は、歯科の文献（雑誌の記事・論文・書籍など）の表紙か最初のページです。1件ずつ書誌情報を読み取って、JSONの配列だけを \`\`\`json のコードブロック1つで出してください。同じ文献が何枚かに写っていたら1件にまとめてください。分からない項目は空文字。要約はいりません。
+[{"title":"","authors":"","journal":"","year":"","kind":"雑誌の記事／英語論文／日本語論文／書籍／セミナー資料のどれか","lang":"en か ja","themes":["次から当てはまるもの：${PAPER_THEMES.join('、')}"]}]`;
+function parsePaperBatch(text) {
+  const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const body = block ? block[1] : text;
+  const a = body.indexOf('[');
+  const b = body.lastIndexOf(']');
+  if (a < 0 || b <= a) {
+    const one = parsePaperReply(text);
+    return [one];
+  }
+  return JSON.parse(body.slice(a, b + 1)).map((d) => d.paper || d);
+}
+function openPaperBatch() {
+  let rows = [];
+  let readDate = today();
+  const draw = () => {
+    const sheet = openSheet('写真からまとめて登録', `
+      <div class="card">
+        <p class="muted" style="margin:0 0 8px">読んだ文献の表紙や1ページ目を何枚か撮っておき、① を押してClaudeのアプリに写真をまとめて送ります。返事のコード欄をコピーして ② を押すと、一度に登録できます。</p>
+        <div class="row"><button type="button" class="btn sub grow" id="pb-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="pb-paste">② 貼り付ける</button></div>
+      </div>
+      ${
+        rows.length
+          ? `<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">${rows.length}件</h3><label class="small">読んだ日 <input type="date" id="pb-date" value="${readDate}"></label></div>
+        ${rows
+          .map(
+            (r, i) => `<div class="exercise">
+          <input type="text" data-pbt="${i}" value="${esc(r.title)}" placeholder="題名">
+          <p class="small muted" style="margin:4px 0">${esc([r.authors, r.journal, r.year].filter(Boolean).join(' ・ '))}${(r.themes || []).length ? ` ／ ${esc(r.themes.join('、'))}` : ''}</p>
+          <div class="row" style="gap:6px">${PAPER_STATUS.map(([k, l]) => `<button type="button" class="choice sm${r.status === k ? ' on' : ''}" data-pbs="${i}" data-v="${k}">${l}</button>`).join('')}<button type="button" class="choice sm" data-pbx="${i}">登録しない</button></div>
+        </div>`
+          )
+          .join('')}
+        <button class="btn wide" id="pb-save" style="margin-top:8px">${rows.length}件を登録（読了 ${rows.filter((r) => r.status === 'done').length}件）</button>`
+          : ''
+      }`);
+    const keep = () => {
+      $$('[data-pbt]', sheet).forEach((el) => (rows[el.dataset.pbt].title = el.value));
+      if ($('#pb-date', sheet)) readDate = $('#pb-date', sheet).value || today();
+    };
+    $('#pb-copy', sheet).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(PAPER_BATCH_PROMPT);
+        toast('コピーしました。Claudeのアプリに写真と一緒に貼り付けてください', 4000);
+      } catch {
+        toast('自動でコピーできませんでした', 3000);
+      }
+    };
+    $('#pb-paste', sheet).onclick = async () => {
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        text = prompt('Claudeの返事を貼り付けてください') || '';
+      }
+      try {
+        keep();
+        const got = parsePaperBatch(text).map((d) => ({
+          title: String(d.title || ''),
+          authors: String(d.authors || ''),
+          journal: String(d.journal || ''),
+          year: String(d.year || ''),
+          kind: PAPER_KINDS.includes(d.kind) ? d.kind : '雑誌の記事',
+          lang: d.lang === 'en' ? 'en' : 'ja',
+          themes: (Array.isArray(d.themes) ? d.themes : []).filter((x) => PAPER_THEMES.includes(x)),
+          status: 'done',
+        }));
+        if (!got.length) return toast('文献が見つかりませんでした');
+        rows = [...rows, ...got];
+        draw();
+      } catch {
+        toast('まとめの部分が見つかりませんでした。返事の最後のコード欄をコピーしてください', 5000);
+      }
+    };
+    $$('[data-pbs]', sheet).forEach((b) => (b.onclick = () => {
+      keep();
+      rows[b.dataset.pbs].status = b.dataset.v;
+      draw();
+    }));
+    $$('[data-pbx]', sheet).forEach((b) => (b.onclick = () => {
+      keep();
+      rows.splice(Number(b.dataset.pbx), 1);
+      draw();
+    }));
+    $('#pb-save', sheet)?.addEventListener('click', () => {
+      keep();
+      const now = Date.now();
+      rows.forEach((r, i) => {
+        S.papers.push({ id: uid(), created: now + i, title: r.title, authors: r.authors, journal: r.journal, year: r.year, kind: r.kind, lang: r.lang, themes: r.themes, status: r.status, rating: 0, tags: [], comment: '', readOn: r.status === 'done' ? readDate : '', minutes: '', parent: null, photos: [] });
+      });
+      save('papers');
+      const nDone = rows.filter((r) => r.status === 'done').length;
+      closeSheet();
+      toast(`${rows.length}件を登録しました（読了${nDone}件）。今月の読了は${S.papers.filter((x) => x.status === 'done' && monthKey(x.readOn || '') === monthKey(today())).length}件です`, 4000);
+      render();
+    });
+  };
+  draw();
+}
+function paperStatsHTML() {
+  const t = today();
+  const done = S.papers.filter((p) => p.status === 'done' && p.readOn);
+  const yr = t.slice(0, 4);
+  const ms = t.slice(0, 8) + '01';
+  const months = [...Array(12)].map((_, i) => {
+    const d = parseYmd(ms);
+    d.setMonth(d.getMonth() - (11 - i));
+    return ymd(d).slice(0, 7);
+  });
+  const per = months.map((m) => done.filter((p) => monthKey(p.readOn) === m).length);
+  const max = Math.max(1, ...per);
+  return `<div class="stats" style="grid-template-columns:repeat(3,1fr);margin-top:8px">
+      <div class="stat"><div class="v">${done.filter((p) => p.readOn.startsWith(yr)).length}件</div><div class="l">今年読んだ</div></div>
+      <div class="stat"><div class="v">${done.filter((p) => p.readOn >= addDays(t, -6)).length}件</div><div class="l">この7日</div></div>
+      <div class="stat"><div class="v">${S.papers.filter((p) => p.status === 'done').length}件</div><div class="l">これまで</div></div>
+    </div>
+    <div class="dbars" style="grid-template-columns:repeat(12,1fr);height:100px;margin-top:10px">${months
+      .map((m, i) => `<div class="dbar${m === t.slice(0, 7) ? ' today' : ''}"><span class="n">${per[i] || ''}</span><i style="height:${(per[i] / max) * 60}px"></i><span class="d">${Number(m.slice(5))}月</span></div>`)
+      .join('')}</div>`;
+}
+
 function renderPapers(v) {
   const t = today();
   const q = paperQuery.trim().toLowerCase();
@@ -4995,7 +5118,9 @@ function renderPapers(v) {
     <div class="card">
       <h2>文献</h2>
       <div class="stats"><div class="stat"><div class="v">${toRead}件</div><div class="l">読む予定・取り寄せ中</div></div><div class="stat"><div class="v">${monthDone}件</div><div class="l">今月読み終えた</div></div></div>
-      <button class="btn wide" data-newpaper style="margin-top:10px">＋ 文献を登録する（写真）</button>
+      ${paperStatsHTML()}
+      <button class="btn wide" data-paperbatch style="margin-top:10px">📷 写真からまとめて登録</button>
+      <button class="btn sub wide" data-newpaper style="margin-top:8px">＋ 1件ずつ登録する（写真）</button>
     </div>
     <input type="text" id="pp-q" placeholder="🔍 探す（題名、著者、コメント）" value="${esc(paperQuery)}" style="margin-bottom:8px">
     <div class="subtabs">${choicesHTML('ppf', [['all', 'すべて'], ['todo', '読む予定'], ['done', '読了']], paperFilter)}</div>
@@ -5013,6 +5138,7 @@ function renderPapers(v) {
         .join('') || '<p class="muted">なし</p>'
     }</div>`;
   $('[data-newpaper]', v).onclick = () => openPaper(null);
+  $('[data-paperbatch]', v).onclick = openPaperBatch;
   $$('[data-paper]', v).forEach((el) => (el.onclick = () => openPaper(el.dataset.paper)));
   bindChoices(v, 'ppf', (x) => {
     paperFilter = x || 'all';
