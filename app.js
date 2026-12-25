@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 79; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 80; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2113,7 +2113,7 @@ function renderRead(v) {
   v.innerHTML = `
     ${readStatsHTML()}
     ${readGoals().map(goalCardHTML).join('')}
-    <div class="card"><h2>読んでいる <button class="btn sub sm" data-addbook>＋ 本を追加</button></h2>
+    <div class="card"><h2>読んでいる <button class="btn sub sm" data-addbook>＋ 本を追加（表紙の写真も）</button></h2>
       ${group('reading').map(bookRow).join('') || '<p class="muted">なし</p>'}
       <p class="muted" style="margin:8px 0 0">読んだら「読んだ」を押して、時間とページとひとことを残しましょう。</p></div>
     <div class="card"><h2>読みたい</h2>${group('want').map(bookRow).join('') || '<p class="muted">なし</p>'}</div>
@@ -2323,6 +2323,19 @@ function openReadLog(bookId, date) {
   };
 }
 
+// 表紙の写真から本の情報を読み取る（Claudeのアプリにコピペ）
+const coverPrompt = () => `この写真は本の表紙（または背表紙・裏表紙・奥付）です。本の情報を読み取って、次の形のJSONだけを \`\`\`json のコードブロック1つで出してください。分からない項目は空にしてください。
+{"title":"書名（副題があれば「書名 副題」）","author":"著者名（訳者がいれば「著者／訳者」）","pages":ページ数の数字か空,"genres":["次から当てはまるもの（いくつでも）：${allGenres().filter((g) => g !== '娘と共通').join('、')}"],"lang":"ja か en"}`;
+function parseCover(text) {
+  const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const body = block ? block[1] : text;
+  const a = body.indexOf('{');
+  const z = body.lastIndexOf('}');
+  if (a < 0 || z <= a) throw new Error('nojson');
+  const d = JSON.parse(body.slice(a, z + 1));
+  return d.book || d;
+}
+
 function openBook(id) {
   const existing = id ? bookOf(id) : null;
   const b = existing ? structuredClone(existing) : { id: uid(), title: '', genre: '小説', status: 'reading', progress: '' };
@@ -2330,6 +2343,10 @@ function openBook(id) {
   const total = logs.reduce((a, r) => a + (r.minutes || 0), 0);
   const goals = readGoals();
   const sheet = openSheet(existing ? '本の記録' : '本を追加', `
+    <div class="card" style="margin-bottom:10px">
+      <p class="small" style="margin:0 0 8px">📷 表紙の写真から入れる：① を押して、Claudeのアプリに表紙の写真と一緒に貼り付けて送ります。返事のコード欄をコピーして ② を押してください。</p>
+      <div class="row"><button type="button" class="btn sub grow" id="bk-cvcopy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="bk-cvpaste">② 貼り付ける</button></div>
+    </div>
     <label class="field"><span>タイトル</span><input type="text" id="bk-title" value="${esc(b.title)}"></label>
     <label class="field"><span>著者（任意）</span><input type="text" id="bk-author" value="${esc(b.author || '')}"></label>
     <h3>ジャンル（いくつでも選べます）</h3>${multiHTML('genre', [...new Set([...allGenres(), ...bookGenres(b)])], bookGenres(b))}
@@ -2360,6 +2377,39 @@ function openBook(id) {
         : ''
     }`);
   bindChoices(sheet, 'status', () => {});
+  $('#bk-cvcopy', sheet).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(coverPrompt());
+      toast('コピーしました。Claudeのアプリに表紙の写真と一緒に貼り付けてください', 4000);
+    } catch {
+      toast('自動でコピーできませんでした', 3000);
+    }
+  };
+  $('#bk-cvpaste', sheet).onclick = async () => {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      text = prompt('Claudeの返事を貼り付けてください') || '';
+    }
+    try {
+      const d = parseCover(text);
+      if (d.title) $('#bk-title', sheet).value = String(d.title);
+      if (d.author) $('#bk-author', sheet).value = String(d.author);
+      if (Number(d.pages) > 0) $('#bk-pages', sheet).value = Number(d.pages);
+      const gs = (Array.isArray(d.genres) ? d.genres : []).filter((g) => allGenres().includes(g));
+      if (d.lang === 'en' && !gs.includes('洋書')) gs.push('洋書');
+      if (gs.length) {
+        const box = $('[data-multi="genre"]', sheet);
+        // 新しく追加する本は、読み取ったジャンルに置きかえ（「娘と共通」など自分で付けたものは残す）
+        if (!existing) $$('.choice', box).forEach((c) => c.dataset.v !== '娘と共通' && c.classList.remove('on'));
+        $$('.choice', box).forEach((c) => gs.includes(c.dataset.v) && c.classList.add('on'));
+      }
+      toast('読み取った内容を入れました。確認して「保存」を押してください', 4000);
+    } catch {
+      toast('まとめの部分が見つかりませんでした。返事の最後のコード欄をコピーしてください', 5000);
+    }
+  };
   $('#bk-addgenre', sheet).onclick = () => {
     const g = $('#bk-newgenre', sheet).value.trim();
     if (!g) return;
