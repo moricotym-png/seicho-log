@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 77; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 78; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -1875,6 +1875,30 @@ function renderLearn(v) {
   else renderWords(body);
 }
 
+// 英語の週ごとのグラフ（直近12週）：合計時間、週の目標（最低ライン45分×7日）に届いた日数
+function engWeeklyHTML() {
+  const t = today();
+  const weeks = last12Weeks();
+  const mins = weeks.map((w) => englishMinutes(w, addDays(w, 6)));
+  const done = mins.filter((m, i) => weeks[i] !== weekStart(t));
+  const avg = done.length ? Math.round(done.reduce((a, b) => a + b, 0) / done.length) : 0;
+  const best = Math.max(0, ...mins);
+  const okDays = (w) => [...Array(7)].map((_, i) => addDays(w, i)).filter((d) => d <= t && englishMinutes(d, d) >= 45).length;
+  const h = (m) => (m ? `${Math.round((m / 60) * 10) / 10}` : '');
+  return `<div class="card"><h2>週ごとの英語</h2>
+    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+      <div class="stat"><div class="v">${minutesLabel(avg) || '0分'}</div><div class="l">1週の平均（先週まで）</div></div>
+      <div class="stat"><div class="v">${minutesLabel(best) || '0分'}</div><div class="l">いちばん多い週</div></div>
+      <div class="stat"><div class="v">${minutesLabel(englishMinutes(t.slice(0, 4) + '-01-01', t)) || '0分'}</div><div class="l">今年の合計</div></div>
+    </div>
+    <h3>週ごとの英語の時間（時間）</h3>
+    ${weekBarsHTML((a, b) => englishMinutes(a, b), h)}
+    <h3>45分以上できた日（週7日のうち）</h3>
+    ${weekBarsHTML((a) => okDays(a))}
+    ${WEEK_NOTE}
+    <p class="muted" style="margin:2px 0 0">英語の記録・単語ドリル・洋書の読書を合わせた時間です。</p></div>`;
+}
+
 function renderEng(v) {
   const t = today();
   const ws = weekStart(t);
@@ -1901,6 +1925,7 @@ function renderEng(v) {
       <div class="stats">${SKILLS.map((s) => `<div class="stat"><div class="v">${minutesLabel(skills[s] || 0)}</div><div class="l">${s}</div></div>`).join('')}</div>
       ${SKILLS.filter((s) => !skills[s]).length ? `<p class="small">今週まだ：${SKILLS.filter((s) => !skills[s]).join('・')}</p>` : ''}
     </div>
+    ${engWeeklyHTML()}
     <div class="card"><h2>最近の記録</h2>
       ${recent.length ? recent.map((x) => `<div class="list-item" data-open="${x.id}"><div class="row" style="justify-content:space-between"><b>${esc(x.kindLabel)}</b><span>${minutesLabel(x.minutes)}</span></div><div class="meta">${jpDate(x.date)} ${esc((x.skills || []).join('・'))} ${esc(x.memo || '')}</div></div>`).join('') : '<p class="muted">まだ記録はありません。</p>'}
     </div>`;
