@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 78; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 79; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -457,6 +457,10 @@ function renderToday(v) {
         <button class="btn sub grow" data-go="drink">飲み会</button>
       </div>
       ${todayDoneHTML(date)}
+      <div class="row" style="gap:8px;margin-top:10px">
+        <a class="btn sub grow" style="text-align:center;text-decoration:none" href="${DRILL_URL}">📘 単語ドリル</a>
+        <a class="btn sub grow" style="text-align:center;text-decoration:none" href="${OPE_URL}">🦷 オペ共有</a>
+      </div>
     </div>
 
     ${chartCardHTML(date)}
@@ -1749,6 +1753,7 @@ function openExParts() {
 // 単語ドリル（同じ住所の別アプリ）の記録を、このスマホの中で読むだけ。書きかえはしない。
 const DRILL_KEY = 'c-drill-v1';
 const DRILL_URL = '../c-drill-km27/';
+const OPE_URL = '../ope-share/'; // 接続先（#k=）はオペ共有がこのスマホに覚えている
 function drillData() {
   try {
     const o = JSON.parse(localStorage.getItem(DRILL_KEY) || 'null');
@@ -2646,6 +2651,7 @@ function afterDrinkHTML() {
 $('#btn-settings').onclick = () => {
   const last = S.settings.lastBackup;
   const sheet = openSheet('設定', `
+    ${otherAppsHTML()}
     <div class="card">
       <h2>バックアップ</h2>
       <p class="small">前回：${last ? jpDate(ymd(new Date(last))) : 'まだ'}</p>
@@ -7095,6 +7101,16 @@ function openChore(id) {
     closeSheet();
     render();
   };
+}
+
+/* ========== ほかのアプリ（ホーム画面に置く） ========== */
+function otherAppsHTML() {
+  return `<div class="card"><h2>ほかのアプリをホーム画面に置く</h2>
+    <p class="small" style="margin:0 0 8px">押すとアプリが開きます。開いた画面の「📲 ホーム画面に追加する」を押してください（出ないときは右上の「︙」→「ホーム画面に追加」）。</p>
+    <div class="row" style="gap:8px">
+      <a class="btn grow" style="text-align:center;text-decoration:none" href="${DRILL_URL}">📘 単語ドリル</a>
+      <a class="btn grow" style="text-align:center;text-decoration:none" href="${OPE_URL}">🦷 オペ共有</a>
+    </div></div>`;
 }
 
 /* ========== ホーム画面に追加 ========== */
