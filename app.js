@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 80; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 81; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -167,12 +167,15 @@ const ENG_KINDS = [
   ['other', 'その他', []],
 ];
 const SKILLS = ['読む', '聞く', '話す', '書く'];
-const GENRES_BASE = ['娘と共通', '小説', '児童書', '絵本', 'エッセイ', 'ビジネス・自己啓発', 'AI・テクノロジー', '歯科・医学', '歴史', '科学', '洋書', 'マンガ', 'そのほか'];
+const GENRES_BASE = ['娘と共通', '教養', '小説', '児童書', '絵本', 'エッセイ', 'ビジネス・自己啓発', 'AI・テクノロジー', '歯科・医学', '歴史', '科学', '洋書', 'マンガ', 'そのほか'];
 const GENRES = GENRES_BASE; // 前の呼び方のため
 const allGenres = () => [...GENRES_BASE, ...(S.settings.extraGenres || [])];
 // ジャンルは複数（b.genres）。前の記録の b.genre だけのものも読む
 const bookGenres = (b) => (b?.genres && b.genres.length ? b.genres : [b?.genre].filter(Boolean));
 const isYosho = (b) => bookGenres(b).includes('洋書');
+// どこで読む本か：b.place = 'home'（家：娘たちと共通）/'clinic'（クリニック：教養）/なし
+const PLACES = [['home', '🏠 家で'], ['clinic', '🏥 クリニックで'], ['', 'どちらでも']];
+const bookPlace = (b) => b.place ?? (b.goalId || bookGenres(b).includes('娘と共通') ? 'home' : '');
 const URGE_IDEAS = [
   '単語を3つ見直す（学び → 言葉）',
   '本を15分だけ読む',
@@ -544,7 +547,7 @@ function renderToday(v) {
     save('settings');
     render();
   }));
-  $('[data-focusgo]', v)?.addEventListener('click', (e) => focusGo(e.currentTarget.dataset.focusgo));
+  $$('[data-focusgo]', v).forEach((b) => b.addEventListener('click', (e) => focusGo(e.currentTarget.dataset.focusgo)));
   $('[data-focusedit]', v)?.addEventListener('click', openFocusEdit);
   $('[data-golab]', v)?.addEventListener('click', () => {
     workTab = 'lab';
@@ -755,6 +758,7 @@ function focusCardHTML() {
     <p class="small muted" style="margin:8px 0 2px">${esc(n.when)}は</p>
     <p style="font-size:24px;font-weight:700;margin:0 0 10px">${esc(n.what)}</p>
     <button class="btn wide" data-focusgo="${n.act}">${FOCUS_BTN[n.act]}</button>
+    ${pl === 'clinic' ? '<button class="btn sub wide" data-focusgo="clinicread" style="margin-top:6px">📚 教養の本を読んだら記録</button>' : ''}
     <details style="margin-top:8px"><summary class="small">決めているルール</summary>
       <p class="small" style="margin:6px 0 0">🏠 家にいる間：${esc(f.home)}<br>🏥 クリニック ${esc(f.from)}〜${esc(f.to)}：${esc(f.clinicDay)}<br>🏥 クリニックで1人の時（それ以外の時間）：${esc(f.clinicAlone)}</p>
       <button class="btn ghost sm" data-focusedit style="margin-top:6px">ルールを変える</button></details>
@@ -770,7 +774,14 @@ function focusGo(act) {
   }
   // 読書：目標の本（娘たちと共通）を優先
   const goalIds = new Set(readGoals().map((g) => g.id));
-  const pick = S.books.filter((b) => b.status === 'reading' && (goalIds.has(b.goalId) || bookGenres(b).includes('娘と共通')));
+  const pick = S.books.filter((b) => b.status === 'reading' && bookPlace(b) === (act === 'clinicread' ? 'clinic' : 'home'));
+  if (act === 'clinicread' && !pick.length) {
+    closeSheet();
+    learnTab = 'read';
+    $('.tabs [data-tab="learn"]').click();
+    toast('「クリニックで読む本」を「読んでいる」にすると、ここからすぐ記録できます', 4000);
+    return;
+  }
   if (pick.length === 1) return openReadLog(pick[0].id, today());
   if (pick.length > 1) {
     const sheet = openSheet('どの本を読みましたか？', pick.map((b) => `<button class="btn sub wide" style="margin-bottom:8px" data-log="${b.id}">${esc(b.title)}</button>`).join(''));
@@ -2099,13 +2110,15 @@ function goalCardHTML(g) {
 
 function renderRead(v) {
   const t = today();
-  const group = (st) => S.books.filter((b) => b.status === st && (st !== 'want' || !b.goalId));
+  const group = (st) => S.books.filter((b) => b.status === st && (st !== 'want' || (!b.goalId && bookPlace(b) !== 'clinic')));
+  const clinicBooks = S.books.filter((b) => bookPlace(b) === 'clinic' && b.status !== 'done');
+  const clinicDone = S.books.filter((b) => bookPlace(b) === 'clinic' && b.status === 'done');
   const bookRow = (b) => {
     const total = bookTotalMin(b);
     const pct = bookPct(b);
     const goal = readGoals().find((g) => g.id === b.goalId);
     return `<div class="list-item"><div class="row" style="justify-content:space-between;align-items:center">
-      <div class="grow" data-book="${b.id}"><b>${esc(b.title)}</b><div class="meta">${esc(bookGenres(b).join('・'))}${goal ? ` ・ 🎯${esc(goal.name)}` : ''}${b.pages && b.status !== 'done' ? ` ・ ${b.page || 0}/${b.pages}p` : ''}${total ? ` ・ 合計${minutesLabel(total)}` : ''}${b.status === 'done' && b.doneDate ? ` ・ ${jpDate(b.doneDate)}読了` : ''}</div>
+      <div class="grow" data-book="${b.id}"><b>${esc(b.title)}</b><div class="meta">${bookPlace(b) === 'clinic' ? '🏥 ' : bookPlace(b) === 'home' ? '🏠 ' : ''}${esc(bookGenres(b).join('・'))}${goal ? ` ・ 🎯${esc(goal.name)}` : ''}${b.pages && b.status !== 'done' ? ` ・ ${b.page || 0}/${b.pages}p` : ''}${total ? ` ・ 合計${minutesLabel(total)}` : ''}${b.status === 'done' && b.doneDate ? ` ・ ${jpDate(b.doneDate)}読了` : ''}</div>
       ${pct != null && b.status === 'reading' ? `<div class="meter" style="margin-top:6px"><i style="width:${pct}%"></i></div>` : ''}${b.review && b.status === 'done' ? `<div class="small" style="margin-top:4px;color:var(--ink)">「${esc(b.review.split('\n')[0].slice(0, 40))}${b.review.length > 40 ? '…' : ''}」</div>` : ''}</div>
       ${b.status === 'reading' ? `<button class="btn sm" data-log="${b.id}" style="margin-left:8px">読んだ</button>` : ''}</div></div>`;
   };
@@ -2116,10 +2129,15 @@ function renderRead(v) {
     <div class="card"><h2>読んでいる <button class="btn sub sm" data-addbook>＋ 本を追加（表紙の写真も）</button></h2>
       ${group('reading').map(bookRow).join('') || '<p class="muted">なし</p>'}
       <p class="muted" style="margin:8px 0 0">読んだら「読んだ」を押して、時間とページとひとことを残しましょう。</p></div>
+    <div class="card"><h2>🏥 クリニックで読む本（教養） <span class="muted">読了${clinicDone.length}冊</span></h2>
+      <p class="muted" style="margin:0 0 6px">AI・テクノロジーなど、自分の興味で読む本。写真から何冊でもまとめて登録できます。</p>
+      ${clinicBooks.map(bookRow).join('') || '<p class="muted">まだありません</p>'}
+      <button class="btn wide" data-clinicphoto style="margin-top:8px">📷 写真からまとめて登録</button></div>
     <div class="card"><h2>読みたい</h2>${group('want').map(bookRow).join('') || '<p class="muted">なし</p>'}</div>
     <div class="card"><h2>読み終えた <span class="muted">${doneList.length}冊</span></h2>${doneList.slice(0, 30).map(bookRow).join('') || '<p class="muted">なし</p>'}</div>
     <button class="btn ghost wide" data-newgoal style="margin-bottom:16px">🎯 読書の目標をつくる（本棚を1年で読む など）</button>`;
   $('[data-addbook]', v).onclick = () => openBook(null);
+  $('[data-clinicphoto]', v).onclick = () => openBookPhotos('clinic');
   $('[data-newgoal]', v).onclick = () => openReadGoal(null);
   $$('[data-book]', v).forEach((el) => (el.onclick = () => openBook(el.dataset.book)));
   $$('[data-log]', v).forEach((el) => (el.onclick = () => openReadLog(el.dataset.log, t)));
@@ -2254,6 +2272,97 @@ function openGoalPhoto(goalId) {
   draw();
 }
 
+function openBookPhotos(place) {
+  const gl = allGenres().filter((g) => g !== '娘と共通');
+  const PROMPT = `この写真（何枚か）は本の表紙か背表紙です。1冊ずつ本の情報を読み取って、JSONの配列だけを \`\`\`json のコードブロック1つで出してください。同じ本が何枚かに写っていたら1冊にまとめてください。読み取れないものは入れない。分からない項目は空。
+[{"title":"書名（副題があれば「書名 副題」）","author":"著者（訳者がいれば「著者／訳者」）","pages":ページ数の数字か空,"genres":["次から当てはまるもの（いくつでも）：${gl.join('、')}"],"lang":"ja か en"}]`;
+  let rows = [];
+  let status = 'want';
+  const draw = () => {
+    const sheet = openSheet(place === 'clinic' ? 'クリニックで読む本：写真から登録' : '写真から本を登録', `
+      <div class="card">
+        <p class="muted" style="margin:0 0 8px">本の表紙（背表紙でも）を何冊分か撮っておき、① を押してClaudeのアプリに写真をまとめて送ります。返事のコード欄をコピーして ② を押すと、書名と著者が入ります。</p>
+        <div class="row"><button type="button" class="btn sub grow" id="bp-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="bp-paste">② 貼り付ける</button></div>
+      </div>
+      ${
+        rows.length
+          ? `<h3>登録する本（${rows.length}冊）</h3>${rows
+              .map(
+                (r, i) => `<div class="exercise"><label class="row" style="gap:8px"><input type="checkbox" data-bp="${i}" ${r.on ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--accent)"> <input type="text" data-bpt="${i}" value="${esc(r.title)}" class="grow"></label>
+              <p class="small muted" style="margin:4px 0 0 30px">${esc([r.author, r.pages ? `${r.pages}ページ` : '', r.genres.join('・')].filter(Boolean).join(' ／ '))}${r.dup ? ' ／ ⚠ もう登録済み' : ''}</p></div>`
+              )
+              .join('')}
+            <h3>状態</h3>${choicesHTML('bp-st', [['want', '読みたい'], ['reading', '読んでいる'], ['done', '読み終えた']], status)}
+            <button class="btn wide" id="bp-save" style="margin-top:8px">チェックした本を登録</button>`
+          : ''
+      }`);
+    const keep = () => {
+      $$('[data-bpt]', sheet).forEach((el) => (rows[el.dataset.bpt].title = el.value));
+      $$('[data-bp]', sheet).forEach((el) => (rows[el.dataset.bp].on = el.checked));
+      status = picked(sheet, 'bp-st') || status;
+    };
+    bindChoices(sheet, 'bp-st', () => {});
+    $('#bp-copy', sheet).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(PROMPT);
+        toast('コピーしました。Claudeのアプリに写真と一緒に貼り付けてください', 4000);
+      } catch {
+        toast('自動でコピーできませんでした', 3000);
+      }
+    };
+    $('#bp-paste', sheet).onclick = async () => {
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        text = prompt('Claudeの返事を貼り付けてください') || '';
+      }
+      try {
+        keep();
+        const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+        const body = block ? block[1] : text;
+        const a = body.indexOf('[');
+        const arr = a >= 0 ? JSON.parse(body.slice(a, body.lastIndexOf(']') + 1)) : [parseCover(text)];
+        const have = new Set(S.books.map((b) => b.title.trim()));
+        const got = arr
+          .map((x) => {
+            const gs = (Array.isArray(x.genres) ? x.genres : []).filter((g) => gl.includes(g));
+            if (x.lang === 'en' && !gs.includes('洋書')) gs.push('洋書');
+            if (place === 'clinic' && !gs.includes('教養')) gs.unshift('教養');
+            const title = String(x.title || '').trim();
+            return { title, author: String(x.author || '').trim(), pages: Number(x.pages) > 0 ? Number(x.pages) : '', genres: gs.length ? gs : ['そのほか'], dup: have.has(title), on: !have.has(title) };
+          })
+          .filter((x) => x.title && !rows.some((r) => r.title === x.title));
+        if (!got.length) return toast('新しい本が見つかりませんでした');
+        rows = [...rows, ...got];
+        draw();
+      } catch {
+        toast('まとめの部分が見つかりませんでした。返事の最後のコード欄をコピーしてください', 5000);
+      }
+    };
+    $('#bp-save', sheet)?.addEventListener('click', () => {
+      keep();
+      const t = today();
+      let n = 0;
+      rows.forEach((r) => {
+        if (!r.on || !r.title.trim()) return;
+        const same = S.books.find((b) => b.title.trim() === r.title.trim());
+        if (same) {
+          same.place = place;
+          return;
+        }
+        S.books.push({ id: uid(), title: r.title.trim(), author: r.author, pages: r.pages, genre: r.genres[0], genres: r.genres, status, progress: '', place, startDate: status !== 'want' ? t : '', doneDate: status === 'done' ? t : '' });
+        n++;
+      });
+      save('books');
+      closeSheet();
+      toast(`${n}冊を登録しました`);
+      render();
+    });
+  };
+  draw();
+}
+
 function openReadPicker(date) {
   const reading = S.books.filter((b) => b.status === 'reading');
   if (!reading.length) return openBook(null);
@@ -2351,6 +2460,7 @@ function openBook(id) {
     <label class="field"><span>著者（任意）</span><input type="text" id="bk-author" value="${esc(b.author || '')}"></label>
     <h3>ジャンル（いくつでも選べます）</h3>${multiHTML('genre', [...new Set([...allGenres(), ...bookGenres(b)])], bookGenres(b))}
     <div class="row" style="gap:8px;margin-top:6px"><input type="text" id="bk-newgenre" placeholder="ほかのジャンルを追加（例：哲学）" class="grow"><button type="button" class="btn sub sm" id="bk-addgenre">追加</button></div>
+    <h3>どこで読む本？</h3>${choicesHTML('bk-place', PLACES, bookPlace(b))}
     <h3>状態</h3>${choicesHTML('status', STATUS, b.status)}
     <div class="row" style="gap:10px">
       <label class="field grow"><span>今のページ</span><input type="number" inputmode="numeric" id="bk-page" value="${esc(b.page || '')}"></label>
@@ -2377,6 +2487,7 @@ function openBook(id) {
         : ''
     }`);
   bindChoices(sheet, 'status', () => {});
+  bindChoices(sheet, 'bk-place', () => {});
   $('#bk-cvcopy', sheet).onclick = async () => {
     try {
       await navigator.clipboard.writeText(coverPrompt());
@@ -2434,6 +2545,7 @@ function openBook(id) {
     if (tot === loggedMin(b)) delete b.totalMinutes;
     else b.totalMinutes = tot;
     b.status = picked(sheet, 'status') || 'reading';
+    b.place = picked(sheet, 'bk-place') || '';
     b.progress = $('#bk-prog', sheet).value;
     b.page = $('#bk-page', sheet).value ? Number($('#bk-page', sheet).value) : '';
     b.pages = $('#bk-pages', sheet).value ? Number($('#bk-pages', sheet).value) : '';
