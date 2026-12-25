@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 74; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 75; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -1964,6 +1964,9 @@ function openEngLog(date, id) {
 const STATUS = [['reading', '読んでいる'], ['want', '読みたい'], ['done', '読み終えた']];
 // 本：title, author, genre, status, pages（全ページ）, page（今のページ）, progress（メモ）, startDate, doneDate, goalId
 const bookPct = (b) => (b.status === 'done' ? 100 : Number(b.pages) && Number(b.page) ? Math.min(100, Math.round((Number(b.page) / Number(b.pages)) * 100)) : null);
+// 1冊を読むのにかかった時間：記録の合計。本の画面で直した値（b.totalMinutes）があればそちら
+const loggedMin = (b) => S.readLogs.filter((r) => r.bookId === b.id).reduce((a, r) => a + (r.minutes || 0), 0);
+const bookTotalMin = (b) => (b.totalMinutes !== undefined && b.totalMinutes !== '' && b.totalMinutes !== null ? Number(b.totalMinutes) || 0 : loggedMin(b));
 const allReadMin = (from, to) => S.readLogs.filter((r) => r.date >= from && r.date <= to).reduce((a, x) => a + (x.minutes || 0), 0);
 const readGoals = () => S.settings.readGoals || [];
 const jpDateY = (d) => `${d.slice(0, 4)}年${jpDate(d)}`;
@@ -1980,6 +1983,8 @@ function readStatsHTML() {
   const perMonth = monthsGone > 0.2 ? Math.round((doneYear.length / monthsGone) * 10) / 10 : null;
   const spans = done.filter((b) => b.startDate).map((b) => Math.max(1, daysBetween(b.startDate, b.doneDate) + 1));
   const avgDays = spans.length ? Math.round(spans.reduce((a, b) => a + b, 0) / spans.length) : null;
+  const tms = done.map(bookTotalMin).filter((x) => x > 0);
+  const avgTime = tms.length ? Math.round(tms.reduce((a, b) => a + b, 0) / tms.length) : null;
   const months = [...Array(12)].map((_, i) => {
     const d = parseYmd(ms);
     d.setMonth(d.getMonth() - (11 - i));
@@ -1997,6 +2002,9 @@ function readStatsHTML() {
       <div class="stat"><div class="v">${minutesLabel(allReadMin(ws, t))}</div><div class="l">今週の読書</div></div>
       <div class="stat"><div class="v">${minutesLabel(allReadMin(ms, t))}</div><div class="l">今月の読書</div></div>
       <div class="stat"><div class="v">${avgDays ?? '-'}日</div><div class="l">1冊にかかる日数</div></div>
+      <div class="stat"><div class="v">${avgTime != null ? minutesLabel(avgTime) : '-'}</div><div class="l">1冊の読書時間（平均）</div></div>
+      <div class="stat"><div class="v">${minutesLabel(allReadMin(t.slice(0, 4) + '-01-01', t))}</div><div class="l">今年の読書時間</div></div>
+      <div class="stat"><div class="v">${S.books.filter((b) => b.status === 'reading').length}冊</div><div class="l">読んでいる本</div></div>
     </div>
     <h3>月ごとに読み終えた冊数</h3>
     <div class="dbars" style="grid-template-columns:repeat(12,1fr);height:110px">${rows
@@ -2042,8 +2050,7 @@ function renderRead(v) {
   const t = today();
   const group = (st) => S.books.filter((b) => b.status === st && (st !== 'want' || !b.goalId));
   const bookRow = (b) => {
-    const logs = S.readLogs.filter((r) => r.bookId === b.id);
-    const total = logs.reduce((a, r) => a + (r.minutes || 0), 0);
+    const total = bookTotalMin(b);
     const pct = bookPct(b);
     const goal = readGoals().find((g) => g.id === b.goalId);
     return `<div class="list-item"><div class="row" style="justify-content:space-between;align-items:center">
@@ -2210,7 +2217,7 @@ function openReadLog(bookId, date) {
   const sheet = openSheet(esc(b.title), `
     <label class="field"><span>日付</span><input type="date" id="r-date" value="${date || today()}"></label>
     <h3>読んだ時間</h3>
-    ${choicesHTML('rmin', [10, 15, 20, 30, 45, 60].map((m) => [String(m), `${m}分`]), '15')}
+    ${choicesHTML('rmin', [10, 15, 20, 30, 45, 60, 90, 120].map((m) => [String(m), m >= 60 ? `${m / 60}時間` : `${m}分`]), '15')}
     <div class="row" style="align-items:center;gap:8px;margin-top:8px"><input type="number" inputmode="numeric" id="r-min" value="15" style="width:120px;${big}"><span>分</span></div>
     <h3>どこまで読んだ？</h3>
     <div class="row" style="gap:10px">
@@ -2286,6 +2293,9 @@ function openBook(id) {
       <label class="field grow"><span>読み終えた日</span><input type="date" id="bk-done" value="${esc(b.doneDate || '')}"></label>
     </div>
     <label class="field"><span>章・メモ</span><input type="text" id="bk-prog" value="${esc(b.progress || '')}"></label>
+    <h3>読むのにかかった時間</h3>
+    <div class="row" style="align-items:center;gap:8px"><input type="number" inputmode="numeric" id="bk-th" value="${Math.floor(bookTotalMin(b) / 60) || ''}" placeholder="0" style="width:90px;font-size:20px;padding:10px"> 時間 <input type="number" inputmode="numeric" id="bk-tm" value="${bookTotalMin(b) % 60 || ''}" placeholder="0" style="width:90px;font-size:20px;padding:10px"> 分</div>
+    <p class="muted" style="margin:4px 0 8px">「読んだ」で記録した時間の合計は${minutesLabel(loggedMin(b)) || '0分'}です。記録していない分があれば、ここで合計を直してください。</p>
     <label class="field"><span>感想（本全体）</span><textarea id="bk-review" rows="8" style="min-height:200px;line-height:1.7" placeholder="読み終えての感想、心に残ったこと、娘たちと話したいこと">${esc(b.review || '')}</textarea></label>
     ${goals.length ? `<label class="field"><span>目標</span><select id="bk-goal"><option value="">（なし）</option>${goals.map((g) => `<option value="${g.id}" ${b.goalId === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>` : ''}
     <div class="row"><button class="btn grow" id="bk-save">保存</button>${existing ? '<button class="btn ghost" id="bk-del">削除</button>' : ''}</div>
@@ -2319,6 +2329,9 @@ function openBook(id) {
     if (!b.genres.length) b.genres = ['そのほか'];
     b.genre = b.genres[0];
     b.review = $('#bk-review', sheet).value;
+    const tot = (Number($('#bk-th', sheet).value) || 0) * 60 + (Number($('#bk-tm', sheet).value) || 0);
+    if (tot === loggedMin(b)) delete b.totalMinutes;
+    else b.totalMinutes = tot;
     b.status = picked(sheet, 'status') || 'reading';
     b.progress = $('#bk-prog', sheet).value;
     b.page = $('#bk-page', sheet).value ? Number($('#bk-page', sheet).value) : '';
