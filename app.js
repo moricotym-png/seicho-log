@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 84; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 85; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -4787,7 +4787,7 @@ async function viewPhoto(id, photos, onChange, opt = {}) {
 
 // 保存されずに終わった記録の写真を片付ける
 async function cleanOrphanPhotos() {
-  const owners = new Set([...S.cases.map((c) => c.id), ...S.notes.map((n) => n.id), ...S.papers.map((x) => x.id), ...S.bigcases.map((c) => c.id)]);
+  const owners = new Set([...S.cases.map((c) => c.id), ...S.notes.map((n) => n.id), ...S.papers.map((x) => x.id), ...S.bigcases.map((c) => c.id), ...S.chores.map((c) => c.id)]);
   for (const p of await photoAll()) if (!owners.has(p.owner)) await photoDel(p.id);
 }
 
@@ -7344,6 +7344,19 @@ function openBlog(id) {
 /* ========== 雑務（領収書・振込・書類など） ========== */
 // 期限と「何日過ぎたか」を見えるようにして、ためないようにする。毎月・毎週くり返すものは、終えると次の回を自動で作る。
 const CHORE_CATS = ['領収書', '振込', '書類', '連絡', '買い物', 'その他'];
+const CHORE_PHOTO_LABELS = ['請求書', '振込の控え', '領収書', '書類', 'その他'];
+// 請求書などの写真から、振込先・金額・期限を読み取る（Claudeのアプリにコピペ）
+const CHORE_PROMPT = `この写真は請求書・振込用紙・書類などです。やることを読み取って、次の形のJSONだけを \`\`\`json のコードブロック1つで出してください。分からない項目は空にしてください。
+{"title":"やること（例：〇〇社に振込）","cat":"振込／領収書／書類／連絡／買い物／その他のどれか","due":"期限 YYYY-MM-DD（支払期限・提出期限）","payee":"振込先・相手","amount":"金額（円）","bank":"振込先の口座（銀行・支店・種類・番号・名義）","note":"そのほか大事なこと（請求書番号・内容など）"}`;
+async function addChoreFromPhoto(files) {
+  const c = { id: uid(), created: Date.now(), title: '写真から追加した雑務', cat: '振込', due: '', repeat: null, note: '', done: null, photos: [] };
+  toast('保存しています…');
+  c.photos = await addPhotos([...files], c.id, '請求書');
+  S.chores.push(c);
+  save('chores');
+  render();
+  openChore(c.id, true);
+}
 const choreOpen = () => S.chores.filter((c) => !c.done);
 function nextDue(c) {
   const base = parseYmd(c.due || today());
@@ -7460,7 +7473,7 @@ function renderChores(v) {
               : `${jpDate(c.start)}から${jpDate(c.due)}まで`
             : `${jpDate(c.due)}まで（あと${daysBetween(t, c.due)}日）`;
     return `<div class="check" style="align-items:flex-start"><input type="checkbox" data-chdone="${c.id}">
-      <div class="grow" data-ch="${c.id}"><div>${esc(c.title)}</div><div class="meta">${esc(c.cat)}${dueTxt ? ` ・ ${dueTxt}` : ''}${c.repeat ? ` ・ 🔁${repeatText(c.repeat)}` : ''}</div></div></div>`;
+      <div class="grow" data-ch="${c.id}"><div>${esc(c.title)}</div><div class="meta">${esc(c.cat)}${dueTxt ? ` ・ ${dueTxt}` : ''}${c.repeat ? ` ・ 🔁${repeatText(c.repeat)}` : ''}${(c.photos || []).length ? ` ・ 📷${c.photos.length}` : ''}</div></div></div>`;
   };
   const block = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(row).join('')}` : '');
   // 「今日まで」の見出しは、期間中のものも含めて「今やること」にする
@@ -7468,7 +7481,11 @@ function renderChores(v) {
     <div class="card">
       <h2>雑務 <span>${open.length}件</span></h2>
       <div class="row"><input type="text" id="ch-quick" class="grow" placeholder="例：A社に振込、領収書を整理"><button class="btn sm" id="ch-add">追加</button></div>
-      <p class="muted" style="margin:6px 0 0">期限やくり返しを決めるときは、追加したあとに押して開きます。</p>
+      <div class="row" style="gap:8px;margin-top:8px">
+        <label class="btn sub grow" style="text-align:center">📷 請求書などを撮って追加<input type="file" accept="image/*" capture="environment" data-chphoto hidden></label>
+        <label class="btn sub" style="text-align:center">🖼 選ぶ<input type="file" accept="image/*" multiple data-chphoto hidden></label>
+      </div>
+      <p class="muted" style="margin:6px 0 0">期限やくり返しを決めるときは、追加したあとに押して開きます。写真から追加すると、振込先・金額・期限をClaudeで読み取れます。</p>
     </div>
     <div class="card">
       ${open.length ? block(`期限を過ぎた ${over.length}件`, over) + block('今やること', now) + block('これから', soon) + block('期限なし', noDue) : '<p class="muted">ためている雑務はありません。すっきりですね！</p>'}
@@ -7489,16 +7506,23 @@ function renderChores(v) {
     render();
   };
   $('#ch-add', v).onclick = add;
+  $$('[data-chphoto]', v).forEach((inp) => (inp.onchange = () => inp.files.length && addChoreFromPhoto(inp.files)));
   $('#ch-quick', v).onkeydown = (e) => e.key === 'Enter' && add();
   $$('[data-chdone]', v).forEach((b) => (b.onchange = () => completeChore(S.chores.find((c) => c.id === b.dataset.chdone))));
   $$('[data-ch]', v).forEach((el) => (el.onclick = () => openChore(el.dataset.ch)));
 }
 
-function openChore(id) {
+function openChore(id, fromPhoto = false) {
   const existing = S.chores.find((c) => c.id === id);
   const c = { ...existing };
   const rt = c.repeat?.type || 'none';
   const sheet = openSheet('雑務', `
+    ${photoBlockHTML(c.photos || [], c.done ? '振込の控え' : '請求書', CHORE_PHOTO_LABELS, '請求書・振込用紙・振込の控え・領収書などを撮っておけます。写真はこのスマホの中だけに保存します。写真を押すと回転・切り取りもできます。')}
+    <div class="card"${fromPhoto ? ' style="border:2px solid var(--accent)"' : ''}>
+      <h2>写真からClaudeで読み取る</h2>
+      <p class="muted" style="margin:0 0 8px">① を押してClaudeのアプリに写真と一緒に貼り付けて送り、返事のコード欄をコピーして ② を押すと、やること・期限・振込先・金額が入ります。</p>
+      <div class="row"><button type="button" class="btn sub grow" id="cd-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="cd-paste">② 貼り付ける</button></div>
+    </div>
     <label class="field"><span>やること</span><input type="text" id="cd-title" value="${esc(c.title)}"></label>
     <h3>分類</h3>${choicesHTML('chcat', CHORE_CATS.map((x) => [x, x]), c.cat)}
     <div class="row">
@@ -7512,6 +7536,45 @@ function openChore(id) {
     <div class="row"><button class="btn grow" id="cd-save">保存</button>${c.done ? '<button class="btn sub" id="cd-undo">未完了に戻す</button>' : '<button class="btn sub" id="cd-done">終えた</button>'}<button class="btn ghost" id="cd-del">削除</button></div>`);
   bindChoices(sheet, 'chcat', () => {});
   bindChoices(sheet, 'chrep', () => {});
+  bindPhotoBlock(sheet, existing.id, existing.photos || [], (list) => {
+    sync();
+    existing.photos = list;
+    save('chores');
+    const top = $('.sheet').scrollTop;
+    openChore(id);
+    $('.sheet').scrollTop = top;
+  });
+  $('#cd-copy', sheet).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(CHORE_PROMPT);
+      toast('コピーしました。Claudeのアプリに写真と一緒に貼り付けてください', 4000);
+    } catch {
+      toast('自動でコピーできませんでした', 3000);
+    }
+  };
+  $('#cd-paste', sheet).onclick = async () => {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      text = prompt('Claudeの返事を貼り付けてください') || '';
+    }
+    try {
+      const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+      const body = block ? block[1] : text;
+      const d = JSON.parse(body.slice(body.indexOf('{'), body.lastIndexOf('}') + 1));
+      if (d.title) $('#cd-title', sheet).value = String(d.title);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d.due || '')) $('#cd-due', sheet).value = d.due;
+      if (CHORE_CATS.includes(d.cat)) $$('[data-choice="chcat"] .choice', sheet).forEach((x) => x.classList.toggle('on', x.dataset.v === d.cat));
+      const lines = [d.payee && `振込先：${d.payee}`, d.amount && `金額：${d.amount}`, d.bank && `口座：${d.bank}`, d.note].filter(Boolean).map(String);
+      const cur = $('#cd-note', sheet).value.trim();
+      const add = lines.filter((l) => !cur.includes(l));
+      if (add.length) $('#cd-note', sheet).value = [cur, ...add].filter(Boolean).join('\n');
+      toast('読み取った内容を入れました。確認して「保存」を押してください', 4000);
+    } catch {
+      toast('まとめの部分が見つかりませんでした。返事の最後のコード欄をコピーしてください', 5000);
+    }
+  };
   $$('[data-in]', sheet).forEach((b) => (b.onclick = () => ($('#cd-due', sheet).value = addDays(today(), Number(b.dataset.in)))));
   const sync = () => {
     c.title = $('#cd-title', sheet).value.trim() || c.title;
@@ -7551,6 +7614,7 @@ function openChore(id) {
   });
   $('#cd-del', sheet).onclick = () => {
     if (!confirm('この雑務を消しますか？')) return;
+    (existing.photos || []).forEach((ph) => photoDel(ph.id));
     S.chores = S.chores.filter((x) => x.id !== id);
     save('chores');
     closeSheet();
