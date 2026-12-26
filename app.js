@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 82; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 84; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -420,6 +420,12 @@ function renderToday(v) {
         <p class="small">${esc(c.items.filter((i) => i.status === 'pending').map((i) => treatmentName(i)).join('、'))}</p>
         <div class="row"><button class="btn" data-consult="${c.id}">結果を入れる</button><button class="btn ghost" data-later="${c.id}">まだ検討中</button></div></div>`);
     }
+    const fd = figsDue();
+    if (fd.length) {
+      notices.push(`<div class="card notice"><h2>🧠 図・表のおさらい ${fd.length}枚</h2>
+        <p class="small">忘れかけたころに見返すと、長く覚えていられます（1日→3日→1週→2週→1か月…と間をあけていきます）。臨床で使えたかも残せます。</p>
+        <button class="btn" data-figreview>おさらいする</button></div>`);
+    }
     const last = S.settings.lastBackup || S.settings.firstUse;
     const hasData = Object.keys(S.days).length > 0 || S.drinks.length > 0 || S.workouts.length > 0 || S.consults.length > 0 || S.labs.length > 0;
     if (hasData && (!last || (Date.now() - new Date(last).getTime()) / 864e5 >= 7)) {
@@ -535,6 +541,7 @@ function renderToday(v) {
   );
   $$('[data-morning]', v).forEach((b) => b.addEventListener('click', () => openMorningCheck(b.dataset.morning)));
   $('[data-backup]', v)?.addEventListener('click', doBackup);
+  $('[data-figreview]', v)?.addEventListener('click', openFigReview);
   $('[data-install]', v)?.addEventListener('click', doInstall);
   bindRunningCard(v);
   $('[data-wquiz]', v)?.addEventListener('click', openQuizMenu);
@@ -4586,36 +4593,179 @@ function bindPhotoBlock(sheet, owner, photos, onChange) {
   );
 }
 
-// 全画面で見る（症例の画面の上に重ねる）
+// 写真を回転・切り取りして保存し直す（元の写真の上に書き戻す）
+async function editPhotoBlob(id, fn) {
+  const rec = await photoGet(id);
+  const bmp = await createImageBitmap(rec.blob);
+  const cv = fn(bmp);
+  bmp.close?.();
+  const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.88));
+  const t = Math.min(1, 360 / Math.max(cv.width, cv.height));
+  const tc = document.createElement('canvas');
+  tc.width = Math.round(cv.width * t);
+  tc.height = Math.round(cv.height * t);
+  tc.getContext('2d').drawImage(cv, 0, 0, tc.width, tc.height);
+  const thumb = await new Promise((res) => tc.toBlob(res, 'image/jpeg', 0.75));
+  await photoPut({ ...rec, blob, thumb });
+  if (thumbURLs.has(id)) URL.revokeObjectURL(thumbURLs.get(id));
+  thumbURLs.delete(id);
+  return blob;
+}
+const rotateCanvas = (bmp, dir) => {
+  const cv = document.createElement('canvas');
+  cv.width = bmp.height;
+  cv.height = bmp.width;
+  const c = cv.getContext('2d');
+  c.translate(cv.width / 2, cv.height / 2);
+  c.rotate((dir * Math.PI) / 2);
+  c.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  return cv;
+};
+const cropCanvas = (bmp, r) => {
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(r.w * bmp.width));
+  cv.height = Math.max(1, Math.round(r.h * bmp.height));
+  cv.getContext('2d').drawImage(bmp, r.x * bmp.width, r.y * bmp.height, cv.width, cv.height, 0, 0, cv.width, cv.height);
+  return cv;
+};
+
+const CLINIC_USE = [['done', '✅ 取り入れた'], ['try', '🔜 試したい'], ['no', '— 取り入れない']];
+const starsBtns = (n, attr) => [1, 2, 3, 4, 5].map((i) => `<button type="button" class="vstar${i <= n ? ' on' : ''}" ${attr}="${i}">★</button>`).join('');
+
+// 全画面で見る（症例の画面の上に重ねる）。opt.memo のとき（文献の図・表）は種類・星・臨床で使ったか・メモも
 async function viewPhoto(id, photos, onChange, opt = {}) {
   const rec = await photoGet(id);
   if (!rec) return;
-  const url = URL.createObjectURL(rec.blob);
+  let url = URL.createObjectURL(rec.blob);
   const ph = photos.find((x) => x.id === id) || {};
+  const st = { label: ph.label || rec.label, rating: ph.rating || 0, use: ph.use || '', edited: false };
   const ov = document.createElement('div');
   ov.className = 'viewer';
-  ov.innerHTML = `<img src="${url}" alt="">
+  ov.innerHTML = `<div class="viewer-img"><img src="${url}" alt=""><div class="crop-box" hidden><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
+    <div class="viewer-tools">
+      <button type="button" class="btn ghost sm" data-vrot="-1">⟲ 左に回す</button>
+      <button type="button" class="btn ghost sm" data-vrot="1">⟳ 右に回す</button>
+      <button type="button" class="btn ghost sm" data-vcrop>✂ 切り取る</button>
+      <button type="button" class="btn sm" data-vcropok hidden>この範囲で切り取る</button>
+      <button type="button" class="btn ghost sm" data-vcropno hidden>やめる</button>
+    </div>
     ${opt.memo ? `<div class="viewer-memo">
       ${opt.title ? `<div class="small" style="opacity:.8;margin-bottom:4px">📄 ${esc(opt.title)}</div>` : ''}
-      <div class="row" style="gap:4px;flex-wrap:wrap;margin-bottom:6px">${PAPER_PHOTO_LABELS.map((l) => `<button type="button" class="choice sm${(ph.label || rec.label) === l ? ' on' : ''}" data-vlabel="${l}">${l}</button>`).join('')}</div>
-      <textarea id="v-memo" rows="3" placeholder="ひとことメモ（何の図か・数字・気づき）">${esc(ph.memo || '')}</textarea></div>` : ''}
-    <div class="viewer-bar"><span>${esc(ph.label || rec.label)}・${jpDate(rec.date)}</span>
+      <div class="row" style="gap:4px;flex-wrap:wrap;margin-bottom:6px">${PAPER_PHOTO_LABELS.map((l) => `<button type="button" class="choice sm${st.label === l ? ' on' : ''}" data-vlabel="${l}">${l}</button>`).join('')}</div>
+      <div class="row" style="align-items:center;gap:8px;margin-bottom:6px"><span class="small">評価</span><span data-vstars>${starsBtns(st.rating, 'data-vstar')}</span></div>
+      <div class="row" style="gap:4px;flex-wrap:wrap;margin-bottom:6px"><span class="small" style="align-self:center">臨床で</span>${CLINIC_USE.map(([k, l]) => `<button type="button" class="choice sm${st.use === k ? ' on' : ''}" data-vuse="${k}">${l}</button>`).join('')}</div>
+      <textarea id="v-memo" rows="2" placeholder="ひとことメモ（何の図か・数字・気づき）">${esc(ph.memo || '')}</textarea>
+      <textarea id="v-fb" rows="2" placeholder="臨床でのフィードバック（やってみてどうだったか、どの患者さんで）" style="margin-top:6px">${esc(ph.feedback || '')}</textarea></div>` : ''}
+    <div class="viewer-bar"><span>${esc(st.label)}・${jpDate(rec.date)}</span>
       <span>${opt.openPaper ? '<button class="btn ghost sm" data-vpaper>文献を開く</button> ' : ''}<button class="btn ghost sm" data-vdel>削除</button> <button class="btn sm" data-vclose>${opt.memo ? '保存して閉じる' : '閉じる'}</button></span></div>`;
-  let label = ph.label || rec.label;
+  const img = $('.viewer-img img', ov);
+  const box = $('.crop-box', ov);
   $$('[data-vlabel]', ov).forEach((b) => (b.onclick = () => {
-    label = b.dataset.vlabel;
+    st.label = b.dataset.vlabel;
     $$('[data-vlabel]', ov).forEach((x) => x.classList.toggle('on', x === b));
   }));
+  const drawStars = () => {
+    $('[data-vstars]', ov).innerHTML = starsBtns(st.rating, 'data-vstar');
+    $$('[data-vstar]', ov).forEach((b) => (b.onclick = () => {
+      const n = Number(b.dataset.vstar);
+      st.rating = st.rating === n ? 0 : n;
+      drawStars();
+    }));
+  };
+  if (opt.memo) drawStars();
+  $$('[data-vuse]', ov).forEach((b) => (b.onclick = () => {
+    st.use = st.use === b.dataset.vuse ? '' : b.dataset.vuse;
+    $$('[data-vuse]', ov).forEach((x) => x.classList.toggle('on', x.dataset.vuse === st.use));
+  }));
+  const showBlob = (blob) => {
+    URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    img.src = url;
+    st.edited = true;
+  };
+  $$('[data-vrot]', ov).forEach((b) => (b.onclick = async () => {
+    toast('回しています…');
+    try {
+      showBlob(await editPhotoBlob(id, (bmp) => rotateCanvas(bmp, Number(b.dataset.vrot))));
+    } catch {
+      toast('回転できませんでした');
+    }
+  }));
+  // 切り取り：枠の四隅を指で動かす。枠の位置は画像の中の割合（0〜1）で持つ
+  let r = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
+  const imgRect = () => {
+    const b = img.getBoundingClientRect();
+    const s = Math.min(b.width / img.naturalWidth, b.height / img.naturalHeight);
+    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    return { left: b.left + (b.width - w) / 2, top: b.top + (b.height - h) / 2, w, h };
+  };
+  const placeBox = () => {
+    const ir = imgRect();
+    const pr = img.parentElement.getBoundingClientRect();
+    Object.assign(box.style, { left: `${ir.left - pr.left + r.x * ir.w}px`, top: `${ir.top - pr.top + r.y * ir.h}px`, width: `${r.w * ir.w}px`, height: `${r.h * ir.h}px` });
+  };
+  const cropMode = (on) => {
+    box.hidden = !on;
+    $('[data-vcrop]', ov).hidden = on;
+    $('[data-vcropok]', ov).hidden = !on;
+    $('[data-vcropno]', ov).hidden = !on;
+    $$('[data-vrot]', ov).forEach((b) => (b.hidden = on));
+    if (on) {
+      r = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
+      placeBox();
+    }
+  };
+  let drag = null;
+  box.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    box.setPointerCapture(e.pointerId);
+    drag = { h: e.target.dataset.h || 'move', x: e.clientX, y: e.clientY, r: { ...r } };
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const ir = imgRect();
+    const dx = (e.clientX - drag.x) / ir.w, dy = (e.clientY - drag.y) / ir.h;
+    const o = drag.r, MIN = 0.05;
+    let { x, y, w, h } = o;
+    if (drag.h === 'move') {
+      x = Math.min(Math.max(0, o.x + dx), 1 - o.w);
+      y = Math.min(Math.max(0, o.y + dy), 1 - o.h);
+    } else {
+      if (drag.h.includes('w')) { x = Math.min(Math.max(0, o.x + dx), o.x + o.w - MIN); w = o.x + o.w - x; }
+      if (drag.h.includes('e')) w = Math.min(Math.max(MIN, o.w + dx), 1 - o.x);
+      if (drag.h.includes('n')) { y = Math.min(Math.max(0, o.y + dy), o.y + o.h - MIN); h = o.y + o.h - y; }
+      if (drag.h.includes('s')) h = Math.min(Math.max(MIN, o.h + dy), 1 - o.y);
+    }
+    r = { x, y, w, h };
+    placeBox();
+  });
+  box.addEventListener('pointerup', () => (drag = null));
+  $('[data-vcrop]', ov).onclick = () => cropMode(true);
+  $('[data-vcropno]', ov).onclick = () => cropMode(false);
+  $('[data-vcropok]', ov).onclick = async () => {
+    const cut = { ...r };
+    cropMode(false);
+    toast('切り取っています…');
+    try {
+      showBlob(await editPhotoBlob(id, (bmp) => cropCanvas(bmp, cut)));
+    } catch (e) {
+      toast('切り取れませんでした');
+    }
+  };
   const close = () => {
     URL.revokeObjectURL(url);
     ov.remove();
   };
   const keepMemo = () => {
-    if (!opt.memo) return false;
+    if (!opt.memo) {
+      if (st.edited) onChange(photos.map((x) => ({ ...x })));
+      return;
+    }
     const memo = $('#v-memo', ov).value.trim();
-    if (memo === (ph.memo || '') && label === (ph.label || rec.label)) return false;
-    onChange(photos.map((x) => (x.id === id ? { ...x, memo, label } : x)));
-    return true;
+    const feedback = $('#v-fb', ov).value.trim();
+    const same = memo === (ph.memo || '') && feedback === (ph.feedback || '') && st.label === (ph.label || rec.label) && st.rating === (ph.rating || 0) && st.use === (ph.use || '');
+    if (same && !st.edited) return;
+    onChange(photos.map((x) => (x.id === id ? { ...x, memo, feedback, label: st.label, rating: st.rating, use: st.use } : x)));
   };
   $('[data-vclose]', ov).onclick = () => {
     keepMemo();
@@ -5350,6 +5500,7 @@ function paperStatsHTML() {
 
 // 文献をまたいで図・表を見返す。写真は文献ごとの p.photos（{id,label,date,memo}）
 let figLabel = '';
+let figUse = '';
 function allFigs() {
   const out = [];
   S.papers.forEach((p) => (p.photos || []).forEach((ph) => ph.label !== '表紙' && out.push({ ...ph, paper: p })));
@@ -5359,17 +5510,88 @@ function figsHTML(q) {
   const figs = allFigs()
     .filter((f) => !paperTheme || (f.paper.themes || []).includes(paperTheme))
     .filter((f) => !figLabel || f.label === figLabel)
-    .filter((f) => !q || JSON.stringify([f.memo, f.label, f.paper.title, f.paper.authors, f.paper.journal, f.paper.comment, f.paper.themes, f.paper.tags]).toLowerCase().includes(q));
+    .filter((f) => !figUse || (figUse === 'star' ? (f.rating || 0) >= 4 : f.use === figUse))
+    .filter((f) => !q || JSON.stringify([f.memo, f.feedback, f.label, f.paper.title, f.paper.authors, f.paper.journal, f.paper.comment, f.paper.themes, f.paper.tags]).toLowerCase().includes(q));
   const counts = {};
   allFigs().forEach((f) => (counts[f.label] = (counts[f.label] || 0) + 1));
   return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><button type="button" class="choice sm${figLabel ? '' : ' on'}" data-figlabel="">すべて</button>${PAPER_PHOTO_LABELS.filter((l) => counts[l]).map((l) => `<button type="button" class="choice sm${figLabel === l ? ' on' : ''}" data-figlabel="${l}">${l} ${counts[l]}</button>`).join('')}</div>
+    ${figsDue().length ? `<button class="btn wide" data-figreview style="margin-bottom:8px">🧠 今日のおさらい ${figsDue().length}枚</button>` : ''}
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">${[['', 'ぜんぶ'], ['star', '★4以上'], ['done', '✅ 取り入れた'], ['try', '🔜 試したい']].map(([k, l]) => `<button type="button" class="choice sm${figUse === k ? ' on' : ''}" data-figuse="${k}">${l}</button>`).join('')}</div>
     <div class="card">${
       figs.length
         ? `<p class="muted" style="margin:0 0 8px">${figs.length}枚。押すと大きく見られて、メモを直したり元の文献を開いたりできます。</p><div class="fig-grid">${figs
-            .map((f) => `<button type="button" class="fig" data-fig="${f.id}" data-figp="${f.paper.id}"><img alt=""><b>${esc(f.label)}${f.memo ? `：${esc(f.memo.split('\n')[0].slice(0, 30))}` : ''}</b><span>${esc((f.paper.title || '（題名なし）').slice(0, 28))}${f.paper.year ? `（${esc(f.paper.year)}）` : ''}</span></button>`)
+            .map((f) => `<button type="button" class="fig" data-fig="${f.id}" data-figp="${f.paper.id}"><img alt="">${f.rating || f.use ? `<em>${f.rating ? '★'.repeat(f.rating) : ''}${f.use ? ` ${CLINIC_USE.find((u) => u[0] === f.use)[1].split(' ')[0]}` : ''}</em>` : ''}<b>${esc(f.label)}${f.memo ? `：${esc(f.memo.split('\n')[0].slice(0, 30))}` : ''}</b><span>${esc((f.paper.title || '（題名なし）').slice(0, 28))}${f.paper.year ? `（${esc(f.paper.year)}）` : ''}${figTarget(f) ? `<br>🧠 次のおさらい ${jpDate(figDueDate(f))}` : ''}</span></button>`)
             .join('')}</div>`
         : `<p class="muted">${allFigs().length ? '条件に合う図・表がありません。' : 'まだありません。文献を開いて、写真の「種類」で「図」や「表」を選んでから📷を押すと、ここに集まります。'}</p>`
     }</div>`;
+}
+
+/* ---------- 図・表のおさらい（エビングハウスの忘却曲線：1→3→7→14→30→60→120→240日） ---------- */
+// 写真ごとに rvStep（何回目）・rvDue（次の日）・rvLast を持つ。メモか星3以上か「臨床で」を付けた図・表が対象（星1〜2と「取り入れない」は出さない）
+const FIG_STEPS = [1, 3, 7, 14, 30, 60, 120, 240];
+const figTarget = (f) => (f.memo || (f.rating || 0) >= 3 || f.use === 'try' || f.use === 'done') && !((f.rating || 0) && f.rating <= 2) && f.use !== 'no';
+const figDueDate = (f) => f.rvDue || addDays(f.date, 1);
+function figsDue() {
+  const t = today();
+  return allFigs().filter((f) => figTarget(f) && figDueDate(f) <= t);
+}
+function setFigReview(paperId, photoId, fields) {
+  const pa = S.papers.find((x) => x.id === paperId);
+  if (!pa) return;
+  pa.photos = (pa.photos || []).map((x) => (x.id === photoId ? { ...x, ...fields } : x));
+  save('papers');
+}
+function openFigReview() {
+  const list = figsDue().sort((a, b) => (figDueDate(a) < figDueDate(b) ? -1 : 1));
+  let i = 0;
+  let done = 0;
+  const step = async () => {
+    if (i >= list.length) {
+      closeSheet();
+      toast(`おさらい完了！${done}枚`);
+      render();
+      return;
+    }
+    const f = list[i];
+    const n = f.rvStep || 0;
+    const sheet = openSheet(`図・表のおさらい ${i + 1}/${list.length}`, `
+      <div class="small muted" style="margin-bottom:4px">📄 ${esc(f.paper.title || '（題名なし）')}${f.paper.year ? `（${esc(f.paper.year)}）` : ''}　${n ? `${n}回目のおさらい` : 'はじめてのおさらい'}</div>
+      <img id="fr-img" alt="" style="width:100%;max-height:52vh;object-fit:contain;background:#000;border-radius:10px">
+      <p class="small" style="margin:8px 0 4px">${esc(f.label)}${f.rating ? `　<span style="color:#f5b301">${'★'.repeat(f.rating)}</span>` : ''}${f.use ? `　${esc(CLINIC_USE.find((u) => u[0] === f.use)[1])}` : ''}</p>
+      <div id="fr-hide"><p class="muted" style="margin:0 0 8px">何の図か、どんな数字だったか、思い出してから押してください。</p><button class="btn sub wide" id="fr-show">メモを見る</button></div>
+      <div id="fr-body" hidden>
+        <div class="card" style="margin:6px 0"><p style="margin:0;white-space:pre-wrap;line-height:1.7">${esc(f.memo || '（メモなし）')}</p></div>
+        <h3>臨床で</h3>${choicesHTML('fr-use', CLINIC_USE, f.use || '')}
+        <label class="field"><span>臨床でのフィードバック（やってみてどうだったか）</span><textarea id="fr-fb" rows="4" style="min-height:96px">${esc(f.feedback || '')}</textarea></label>
+        <div class="row" style="gap:8px">
+          <button class="btn grow" data-fr="ok">覚えていた<br><span class="small" style="font-weight:400">次は${FIG_STEPS[Math.min(n + 1, FIG_STEPS.length - 1)]}日後</span></button>
+          <button class="btn sub grow" data-fr="ng">忘れていた<br><span class="small" style="font-weight:400">明日もう一度</span></button>
+        </div>
+      </div>
+      <button class="btn ghost wide" data-fr="skip" style="margin-top:8px">今日はここまで</button>`);
+    const rec = await photoGet(f.id);
+    if (rec) $('#fr-img', sheet).src = URL.createObjectURL(rec.blob);
+    bindChoices(sheet, 'fr-use', () => {});
+    $('#fr-show', sheet).onclick = () => {
+      $('#fr-hide', sheet).hidden = true;
+      $('#fr-body', sheet).hidden = false;
+    };
+    $$('[data-fr]', sheet).forEach((b) => (b.onclick = () => {
+      const k = b.dataset.fr;
+      if (k === 'skip') {
+        closeSheet();
+        render();
+        return;
+      }
+      const ns = k === 'ok' ? Math.min(n + 1, FIG_STEPS.length - 1) : 0;
+      const use = $('#fr-body', sheet).hidden ? f.use || '' : picked(sheet, 'fr-use') || '';
+      setFigReview(f.paper.id, f.id, { rvStep: ns, rvDue: addDays(today(), FIG_STEPS[k === 'ok' ? ns : 0]), rvLast: today(), use, feedback: $('#fr-fb', sheet).value.trim() });
+      done++;
+      i++;
+      step();
+    }));
+  };
+  step();
 }
 
 function renderPapers(v) {
@@ -5407,6 +5629,11 @@ function renderPapers(v) {
         .join('') || '<p class="muted">なし</p>'
     }</div>`}`;
   $('[data-newpaper]', v).onclick = () => openPaper(null);
+  $('[data-figreview]', v)?.addEventListener('click', openFigReview);
+  $$('[data-figuse]', v).forEach((b) => (b.onclick = () => {
+    figUse = b.dataset.figuse;
+    render();
+  }));
   $$('[data-figlabel]', v).forEach((b) => (b.onclick = () => {
     figLabel = b.dataset.figlabel;
     render();
