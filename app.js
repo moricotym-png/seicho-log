@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 81; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 82; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -4504,6 +4504,7 @@ function openNoteCats() {
 
 /* ========== 写真（症例に付ける。スマホの中だけに保存） ========== */
 const PHOTO_LABELS = ['術前', '術中', '術後', '経過', 'レントゲン', 'CT', '検査表', 'その他'];
+const PAPER_PHOTO_LABELS = ['図', '表', 'グラフ', '臨床写真', 'まとめ', '表紙', 'その他'];
 const BIG_PHOTO_LABELS = ['術前', '経過', '術中', '術後', 'レントゲン', 'CT', '口腔内スキャン・模型', '検査表', 'セファロ・分析', 'その他'];
 
 function photoTx(mode, fn) {
@@ -4567,9 +4568,10 @@ function photoBlockHTML(photos, label, labels = PHOTO_LABELS, note = '写真は�
     <p class="muted">${note}</p></div>`;
 }
 function bindPhotoBlock(sheet, owner, photos, onChange) {
+  const isPaper = S.papers.some((x) => x.id === owner) || $('#pp-copy', sheet);
   $$('[data-ph]', sheet).forEach(async (b) => {
     $('img', b).src = await thumbURL(b.dataset.ph);
-    b.onclick = () => viewPhoto(b.dataset.ph, photos, onChange);
+    b.onclick = () => viewPhoto(b.dataset.ph, photos, onChange, isPaper ? { memo: true } : {});
   });
   bindChoices(sheet, 'phlabel', () => {});
   $$('[data-phin]', sheet).forEach(
@@ -4585,20 +4587,45 @@ function bindPhotoBlock(sheet, owner, photos, onChange) {
 }
 
 // 全画面で見る（症例の画面の上に重ねる）
-async function viewPhoto(id, photos, onChange) {
+async function viewPhoto(id, photos, onChange, opt = {}) {
   const rec = await photoGet(id);
   if (!rec) return;
   const url = URL.createObjectURL(rec.blob);
+  const ph = photos.find((x) => x.id === id) || {};
   const ov = document.createElement('div');
   ov.className = 'viewer';
   ov.innerHTML = `<img src="${url}" alt="">
-    <div class="viewer-bar"><span>${esc(rec.label)}・${jpDate(rec.date)}</span>
-      <span><button class="btn ghost sm" data-vdel>削除</button> <button class="btn sm" data-vclose>閉じる</button></span></div>`;
+    ${opt.memo ? `<div class="viewer-memo">
+      ${opt.title ? `<div class="small" style="opacity:.8;margin-bottom:4px">📄 ${esc(opt.title)}</div>` : ''}
+      <div class="row" style="gap:4px;flex-wrap:wrap;margin-bottom:6px">${PAPER_PHOTO_LABELS.map((l) => `<button type="button" class="choice sm${(ph.label || rec.label) === l ? ' on' : ''}" data-vlabel="${l}">${l}</button>`).join('')}</div>
+      <textarea id="v-memo" rows="3" placeholder="ひとことメモ（何の図か・数字・気づき）">${esc(ph.memo || '')}</textarea></div>` : ''}
+    <div class="viewer-bar"><span>${esc(ph.label || rec.label)}・${jpDate(rec.date)}</span>
+      <span>${opt.openPaper ? '<button class="btn ghost sm" data-vpaper>文献を開く</button> ' : ''}<button class="btn ghost sm" data-vdel>削除</button> <button class="btn sm" data-vclose>${opt.memo ? '保存して閉じる' : '閉じる'}</button></span></div>`;
+  let label = ph.label || rec.label;
+  $$('[data-vlabel]', ov).forEach((b) => (b.onclick = () => {
+    label = b.dataset.vlabel;
+    $$('[data-vlabel]', ov).forEach((x) => x.classList.toggle('on', x === b));
+  }));
   const close = () => {
     URL.revokeObjectURL(url);
     ov.remove();
   };
-  $('[data-vclose]', ov).onclick = close;
+  const keepMemo = () => {
+    if (!opt.memo) return false;
+    const memo = $('#v-memo', ov).value.trim();
+    if (memo === (ph.memo || '') && label === (ph.label || rec.label)) return false;
+    onChange(photos.map((x) => (x.id === id ? { ...x, memo, label } : x)));
+    return true;
+  };
+  $('[data-vclose]', ov).onclick = () => {
+    keepMemo();
+    close();
+  };
+  $('[data-vpaper]', ov)?.addEventListener('click', () => {
+    keepMemo();
+    close();
+    opt.openPaper();
+  });
   $('[data-vdel]', ov).onclick = async () => {
     if (!confirm('この写真を消しますか？')) return;
     await photoDel(id);
@@ -5321,11 +5348,35 @@ function paperStatsHTML() {
       .join('')}</div>`;
 }
 
+// 文献をまたいで図・表を見返す。写真は文献ごとの p.photos（{id,label,date,memo}）
+let figLabel = '';
+function allFigs() {
+  const out = [];
+  S.papers.forEach((p) => (p.photos || []).forEach((ph) => ph.label !== '表紙' && out.push({ ...ph, paper: p })));
+  return out.sort((a, b) => ((a.paper.readOn || a.date) < (b.paper.readOn || b.date) ? 1 : -1));
+}
+function figsHTML(q) {
+  const figs = allFigs()
+    .filter((f) => !paperTheme || (f.paper.themes || []).includes(paperTheme))
+    .filter((f) => !figLabel || f.label === figLabel)
+    .filter((f) => !q || JSON.stringify([f.memo, f.label, f.paper.title, f.paper.authors, f.paper.journal, f.paper.comment, f.paper.themes, f.paper.tags]).toLowerCase().includes(q));
+  const counts = {};
+  allFigs().forEach((f) => (counts[f.label] = (counts[f.label] || 0) + 1));
+  return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><button type="button" class="choice sm${figLabel ? '' : ' on'}" data-figlabel="">すべて</button>${PAPER_PHOTO_LABELS.filter((l) => counts[l]).map((l) => `<button type="button" class="choice sm${figLabel === l ? ' on' : ''}" data-figlabel="${l}">${l} ${counts[l]}</button>`).join('')}</div>
+    <div class="card">${
+      figs.length
+        ? `<p class="muted" style="margin:0 0 8px">${figs.length}枚。押すと大きく見られて、メモを直したり元の文献を開いたりできます。</p><div class="fig-grid">${figs
+            .map((f) => `<button type="button" class="fig" data-fig="${f.id}" data-figp="${f.paper.id}"><img alt=""><b>${esc(f.label)}${f.memo ? `：${esc(f.memo.split('\n')[0].slice(0, 30))}` : ''}</b><span>${esc((f.paper.title || '（題名なし）').slice(0, 28))}${f.paper.year ? `（${esc(f.paper.year)}）` : ''}</span></button>`)
+            .join('')}</div>`
+        : `<p class="muted">${allFigs().length ? '条件に合う図・表がありません。' : 'まだありません。文献を開いて、写真の「種類」で「図」や「表」を選んでから📷を押すと、ここに集まります。'}</p>`
+    }</div>`;
+}
+
 function renderPapers(v) {
   const t = today();
   const q = paperQuery.trim().toLowerCase();
   const list = S.papers
-    .filter((p) => paperFilter === 'all' || (paperFilter === 'done' ? p.status === 'done' : p.status !== 'done'))
+    .filter((p) => paperFilter === 'all' || paperFilter === 'figs' || (paperFilter === 'done' ? p.status === 'done' : p.status !== 'done'))
     .filter((p) => !paperTheme || (p.themes || []).includes(paperTheme))
     .filter((p) => !q || JSON.stringify([p.title, p.authors, p.journal, p.comment, p.themes]).toLowerCase().includes(q))
     .sort((a, b) => (a.status === 'done' && b.status === 'done' ? (a.readOn < b.readOn ? 1 : -1) : b.created - a.created));
@@ -5340,10 +5391,10 @@ function renderPapers(v) {
       <button class="btn wide" data-paperbatch style="margin-top:10px">📷 写真からまとめて登録</button>
       <button class="btn sub wide" data-newpaper style="margin-top:8px">＋ 1件ずつ登録する（写真）</button>
     </div>
-    <input type="text" id="pp-q" placeholder="🔍 探す（題名、著者、コメント）" value="${esc(paperQuery)}" style="margin-bottom:8px">
-    <div class="subtabs">${choicesHTML('ppf', [['all', 'すべて'], ['todo', '読む予定'], ['done', '読了']], paperFilter)}</div>
+    <input type="text" id="pp-q" placeholder="${paperFilter === 'figs' ? '🔍 探す（メモ、題名、テーマ）' : '🔍 探す（題名、著者、コメント）'}" value="${esc(paperQuery)}" style="margin-bottom:8px">
+    <div class="subtabs">${choicesHTML('ppf', [['all', 'すべて'], ['todo', '読む予定'], ['done', '読了'], ['figs', '🖼 図・表']], paperFilter)}</div>
     <select id="pp-theme" style="margin-bottom:10px"><option value="">テーマ：すべて</option>${PAPER_THEMES.map((x) => `<option ${x === paperTheme ? 'selected' : ''}>${x}</option>`).join('')}</select>
-    <div class="card">${
+    ${paperFilter === 'figs' ? figsHTML(q) : `<div class="card">${
       list
         .map(
           (p) => `<div class="list-item" data-paper="${p.id}">
@@ -5354,8 +5405,23 @@ function renderPapers(v) {
         </div>`
         )
         .join('') || '<p class="muted">なし</p>'
-    }</div>`;
+    }</div>`}`;
   $('[data-newpaper]', v).onclick = () => openPaper(null);
+  $$('[data-figlabel]', v).forEach((b) => (b.onclick = () => {
+    figLabel = b.dataset.figlabel;
+    render();
+  }));
+  $$('[data-fig]', v).forEach(async (b) => {
+    $('img', b).src = await thumbURL(b.dataset.fig);
+    b.onclick = () => {
+      const pa = S.papers.find((x) => x.id === b.dataset.figp);
+      viewPhoto(b.dataset.fig, pa.photos || [], (list) => {
+        pa.photos = list;
+        save('papers');
+        render();
+      }, { memo: true, title: pa.title, openPaper: () => openPaper(pa.id) });
+    };
+  });
   $('[data-paperbatch]', v).onclick = openPaperBatch;
   $$('[data-paper]', v).forEach((el) => (el.onclick = () => openPaper(el.dataset.paper)));
   bindChoices(v, 'ppf', (x) => {
@@ -5387,7 +5453,7 @@ function openPaper(id, parentId = null) {
   const draw = () => {
     const sheet = openSheet(existing ? '文献' : parent ? '参考文献から登録' : '文献を登録', `
       ${parent ? `<p class="small">↳ 「${esc(parent.title)}」の参考文献から</p>` : ''}
-      ${photoBlockHTML(p.photos || [], 'その他')}
+      ${photoBlockHTML(p.photos || [], (p.photos || []).length ? '図' : '表紙', PAPER_PHOTO_LABELS, '図や表は「種類」を選んでから撮ると、「図・表」の一覧でまとめて見返せます。写真を押すと、ひとことメモ（何の図か・気づき）を付けられます。')}
       <div class="card">
         <h2>題名などをClaudeで読み取る</h2>
         <p class="muted" style="margin:0 0 8px">① を押してClaudeのアプリに写真と一緒に送り、返事のコード欄をコピーして ② を押すと、下の欄に入ります（手で入れてもOK）。</p>

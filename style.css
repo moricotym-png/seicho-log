@@ -218,3 +218,13 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .mv-cell.some { background: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--ink); }
 .mv-cell.today { outline: 2px solid var(--ink); }
 .mv-cell.future, .mv-cell.pre { opacity: .35; cursor: default; }
+
+.fig-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.fig { border: 1px solid var(--line); padding: 0; background: var(--card); border-radius: 10px; overflow: hidden; text-align: left; }
+.fig img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--bg); }
+.fig b { display: block; font-size: 12px; padding: 4px 6px 0; line-height: 1.4; }
+.fig span { display: block; font-size: 11px; color: var(--muted); padding: 0 6px 6px; line-height: 1.4; }
+.viewer-memo { padding: 8px 16px 0; color: #fff; }
+.viewer-memo textarea { width: 100%; box-sizing: border-box; min-height: 64px; background: #1d2024; color: #fff; border: 1px solid #444; border-radius: 8px; padding: 8px; font-size: 15px; }
+.viewer-memo .choice { background: #2a2e33; color: #ddd; border-color: #444; }
+.viewer-memo .choice.on { background: var(--accent); color: #fff; }
