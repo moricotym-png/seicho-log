@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 86; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 87; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -5348,6 +5348,7 @@ const PAPER_STATUS = [['want', '読む予定'], ['get', '取り寄せ中'], ['pr
 const PAPER_TAGS = ['もう一度読む', '臨床にすぐ活かせる', '発表・講演の材料', 'あまり参考にならなかった', 'つまらなかった'];
 const PAPER_THEMES = ['審美補綴', '接着修復', 'フルマウス', 'ワイヤー矯正', 'マウスピース矯正', '小児矯正', 'インプラント', '再生療法', '軟組織マネジメント', 'デジタル機器', '経営', 'スタッフ'];
 let paperFilter = 'all';
+let paperLabel = '';
 let paperTheme = '';
 let paperQuery = '';
 const stars = (n) => (n ? '★'.repeat(n) + '☆'.repeat(5 - n) : '');
@@ -5594,13 +5595,138 @@ function openFigReview() {
   step();
 }
 
+/* ---------- 原著へのリンク・自分のタグ・参考文献のストック ---------- */
+// p.pmid / p.doi があればそこへ、なければ題名で PubMed を探すリンク。p.labels は自分で作るタグ（S.settings.paperLabels）
+const paperLabels = () => [...new Set([...(S.settings.paperLabels || []), ...S.papers.flatMap((x) => x.labels || [])])];
+function paperLinks(p) {
+  const L = [];
+  const q = encodeURIComponent([p.title, (p.authors || '').split(/[,，、]/)[0]].filter(Boolean).join(' '));
+  if (p.pmid) L.push([`https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(p.pmid)}/`, 'PubMed']);
+  if (p.doi) L.push([`https://doi.org/${p.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}`, '出版社（DOI）']);
+  if (!p.pmid && p.title) L.push([`https://pubmed.ncbi.nlm.nih.gov/?term=${q}`, 'PubMedで探す']);
+  if (p.title) L.push([`https://scholar.google.com/scholar?q=${q}`, 'Google Scholar']);
+  return L;
+}
+const paperLinksHTML = (p) => {
+  const L = paperLinks(p);
+  return L.length ? `<div class="row" style="gap:6px;flex-wrap:wrap">${L.map(([u, l]) => `<a class="btn sub sm" style="text-decoration:none" href="${esc(u)}" target="_blank" rel="noopener">🔗 ${esc(l)}</a>`).join('')}</div>` : '';
+};
+const REF_PROMPT = `この写真は、論文や記事の「参考文献」のリストです。1件ずつ読み取って、JSONの配列だけを \`\`\`json のコードブロック1つで出してください。
+各項目のキー：
+- no：文献の番号
+- title：論文の題名（原文のまま）
+- authors：著者（原文のまま）
+- journal：雑誌名
+- year：年
+- volume：巻(号)
+- pages：ページ
+- pmid：PubMedの番号（調べて分かれば。分からなければ空）
+- doi：DOI（分かれば。分からなければ空）
+- lang：en か ja
+読み取れないキーは空文字にしてください。`;
+function openRefImport(parentId) {
+  const parent = parentId ? S.papers.find((x) => x.id === parentId) : null;
+  let rows = [];
+  let labels = [];
+  const draw = () => {
+    const all = paperLabels();
+    const sheet = openSheet('参考文献を写真から登録', `
+      ${parent ? `<p class="small">↳ 「${esc(parent.title)}」の参考文献として登録します</p>` : ''}
+      <div class="card">
+        <p class="muted" style="margin:0 0 8px">参考文献のページを撮って、① を押してClaudeのアプリに写真と一緒に送ります。返事のコード欄をコピーして ② を押すと、一覧になります。PubMedの番号が分かったものは、原著に直接飛べます。</p>
+        <div class="row"><button type="button" class="btn sub grow" id="rf-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="rf-paste">② 貼り付ける</button></div>
+      </div>
+      ${
+        rows.length
+          ? `<h3>登録する文献（${rows.length}件）</h3>${rows
+              .map(
+                (r, i) => `<div class="exercise"><label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" data-rf="${i}" ${r.on ? 'checked' : ''} style="width:22px;height:22px;margin-top:4px;accent-color:var(--accent)">
+                <span class="grow"><b>${r.no ? `${esc(r.no)}. ` : ''}${esc(r.title)}</b><span class="small muted" style="display:block">${esc([r.authors, r.journal, r.year].filter(Boolean).join(' ・ '))}${r.pmid ? ` ・ PMID ${esc(r.pmid)}` : ''}${r.dup ? ' ・ ⚠ 登録済み' : ''}</span></span></label></div>`
+              )
+              .join('')}
+            <h3>タグ（いくつでも）</h3>
+            <div class="choices" data-multi="rf-lab">${all.map((l) => `<button type="button" class="choice${labels.includes(l) ? ' on' : ''}" data-v="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+            <div class="row" style="gap:8px;margin-top:6px"><input type="text" id="rf-newlab" class="grow" placeholder="新しいタグ（例：ジルコニア、接着）"><button type="button" class="btn sub sm" id="rf-addlab">追加</button></div>
+            <h3>テーマ</h3>${multiHTML('rf-theme', PAPER_THEMES, parent ? parent.themes || [] : [])}
+            <button class="btn wide" id="rf-save" style="margin-top:10px">チェックした文献を「読む予定」に登録</button>`
+          : ''
+      }`);
+    const keep = () => {
+      $$('[data-rf]', sheet).forEach((el) => (rows[el.dataset.rf].on = el.checked));
+      if ($('[data-multi="rf-lab"]', sheet)) labels = readMulti(sheet, 'rf-lab');
+    };
+    $('#rf-copy', sheet).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(REF_PROMPT);
+        toast('コピーしました。Claudeのアプリに写真と一緒に貼り付けてください', 4000);
+      } catch {
+        toast('自動でコピーできませんでした', 3000);
+      }
+    };
+    $('#rf-paste', sheet).onclick = async () => {
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        text = prompt('Claudeの返事を貼り付けてください') || '';
+      }
+      if (/コードブロック1つで出してください/.test(text)) return toast('コピーされているのは頼む文章のままです。Claudeの返事のコード欄をコピーしてから押してください', 6000);
+      try {
+        keep();
+        const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+        const body = block ? block[1] : text;
+        const arr = JSON.parse(body.slice(body.indexOf('['), body.lastIndexOf(']') + 1));
+        const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9ぁ-んァ-ン一-龥]/g, '');
+        const got = arr
+          .map((x) => ({ no: String(x.no || ''), title: String(x.title || '').trim(), authors: String(x.authors || '').trim(), journal: String(x.journal || '').trim(), year: String(x.year || '').trim(), volume: String(x.volume || ''), pages: String(x.pages || ''), pmid: String(x.pmid || '').replace(/\D/g, ''), doi: String(x.doi || '').trim(), lang: x.lang === 'ja' ? 'ja' : 'en' }))
+          .filter((x) => x.title && !rows.some((r) => norm(r.title) === norm(x.title)))
+          .map((x) => {
+            const dup = S.papers.some((q) => (x.pmid && q.pmid === x.pmid) || norm(q.title) === norm(x.title));
+            return { ...x, dup, on: !dup };
+          });
+        if (!got.length) return toast('新しい文献が見つかりませんでした');
+        rows = [...rows, ...got];
+        draw();
+      } catch {
+        toast('まとめの部分が見つかりませんでした。返事の最後のコード欄をコピーしてください', 5000);
+      }
+    };
+    $('#rf-addlab', sheet)?.addEventListener('click', () => {
+      keep();
+      const l = $('#rf-newlab', sheet).value.trim();
+      if (!l) return;
+      S.settings.paperLabels = [...new Set([...(S.settings.paperLabels || []), l])];
+      save('settings');
+      labels = [...new Set([...labels, l])];
+      draw();
+    });
+    $('#rf-save', sheet)?.addEventListener('click', () => {
+      keep();
+      const themes = readMulti(sheet, 'rf-theme');
+      const now = Date.now();
+      let n = 0;
+      rows.forEach((r, i) => {
+        if (!r.on) return;
+        S.papers.push({ id: uid(), created: now + i, title: r.title, authors: r.authors, journal: [r.journal, r.volume, r.pages].filter(Boolean).join(' '), year: r.year, kind: r.lang === 'ja' ? '日本語論文' : '英語論文', lang: r.lang, themes, status: 'want', rating: 0, tags: [], labels: [...labels], comment: '', readOn: '', minutes: '', parent: parentId || null, fromRef: true, pmid: r.pmid, doi: r.doi, photos: [] });
+        n++;
+      });
+      save('papers');
+      closeSheet();
+      toast(`${n}件を「読む予定」に登録しました`);
+      render();
+    });
+  };
+  draw();
+}
+
 function renderPapers(v) {
   const t = today();
   const q = paperQuery.trim().toLowerCase();
   const list = S.papers
-    .filter((p) => paperFilter === 'all' || paperFilter === 'figs' || (paperFilter === 'done' ? p.status === 'done' : p.status !== 'done'))
+    .filter((p) => paperFilter === 'all' || paperFilter === 'figs' || (paperFilter === 'refs' ? p.fromRef || p.parent : paperFilter === 'done' ? p.status === 'done' : p.status !== 'done'))
+    .filter((p) => !paperLabel || (p.labels || []).includes(paperLabel))
     .filter((p) => !paperTheme || (p.themes || []).includes(paperTheme))
-    .filter((p) => !q || JSON.stringify([p.title, p.authors, p.journal, p.comment, p.themes]).toLowerCase().includes(q))
+    .filter((p) => !q || JSON.stringify([p.title, p.authors, p.journal, p.comment, p.themes, p.labels, p.pmid]).toLowerCase().includes(q))
     .sort((a, b) => (a.status === 'done' && b.status === 'done' ? (a.readOn < b.readOn ? 1 : -1) : b.created - a.created));
   const toRead = S.papers.filter((p) => p.status !== 'done').length;
   const monthDone = S.papers.filter((p) => p.status === 'done' && monthKey(p.readOn || '') === monthKey(t)).length;
@@ -5614,8 +5740,12 @@ function renderPapers(v) {
       <button class="btn sub wide" data-newpaper style="margin-top:8px">＋ 1件ずつ登録する（写真）</button>
     </div>
     <input type="text" id="pp-q" placeholder="${paperFilter === 'figs' ? '🔍 探す（メモ、題名、テーマ）' : '🔍 探す（題名、著者、コメント）'}" value="${esc(paperQuery)}" style="margin-bottom:8px">
-    <div class="subtabs">${choicesHTML('ppf', [['all', 'すべて'], ['todo', '読む予定'], ['done', '読了'], ['figs', '🖼 図・表']], paperFilter)}</div>
-    <select id="pp-theme" style="margin-bottom:10px"><option value="">テーマ：すべて</option>${PAPER_THEMES.map((x) => `<option ${x === paperTheme ? 'selected' : ''}>${x}</option>`).join('')}</select>
+    <div class="subtabs">${choicesHTML('ppf', [['all', 'すべて'], ['todo', '読む予定'], ['done', '読了'], ['refs', '📚 参考文献'], ['figs', '🖼 図・表']], paperFilter)}</div>
+    <div class="row" style="gap:8px;margin-bottom:10px">
+      <select id="pp-theme" class="grow"><option value="">テーマ：すべて</option>${PAPER_THEMES.map((x) => `<option ${x === paperTheme ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <select id="pp-label" class="grow"><option value="">タグ：すべて</option>${paperLabels().map((x) => `<option ${x === paperLabel ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+    </div>
+    ${paperFilter === 'refs' ? '<button class="btn wide" data-refimport style="margin-bottom:10px">📷 参考文献のページを撮って登録</button>' : ''}
     ${paperFilter === 'figs' ? figsHTML(q) : `<div class="card">${
       list
         .map(
@@ -5623,7 +5753,8 @@ function renderPapers(v) {
           <div class="row" style="justify-content:space-between;align-items:flex-start"><b class="grow">${esc(p.title || '（題名なし）')}</b><span class="small" style="color:var(--warn);white-space:nowrap">${stars(p.rating)}</span></div>
           <div class="meta">${esc([p.authors, p.journal, p.year].filter(Boolean).join(' ・ '))}</div>
           <div class="meta">${esc(PAPER_STATUS.find((s) => s[0] === p.status)?.[1] || '')}${(p.themes || []).length ? ` ・ ${esc(p.themes.join('、'))}` : ''}${p.parent ? ' ・ ↳孫引き' : ''}${kids(p.id) ? ` ・ 参考文献から${kids(p.id)}件` : ''}</div>
-          ${(p.tags || []).length ? `<div class="meta">🏷 ${esc(p.tags.join('、'))}</div>` : ''}
+          ${(p.tags || []).length || (p.labels || []).length ? `<div class="meta">🏷 ${esc([...(p.labels || []).map((l) => `#${l}`), ...(p.tags || [])].join('、'))}</div>` : ''}
+          ${p.pmid || p.doi ? `<div class="meta"><a href="${esc(paperLinks(p)[0][0])}" target="_blank" rel="noopener" data-stop>🔗 原著を開く</a></div>` : ''}
         </div>`
         )
         .join('') || '<p class="muted">なし</p>'
@@ -5655,6 +5786,12 @@ function renderPapers(v) {
     paperFilter = x || 'all';
     render();
   });
+  $('#pp-label', v).onchange = (e) => {
+    paperLabel = e.target.value;
+    render();
+  };
+  $('[data-refimport]', v)?.addEventListener('click', () => openRefImport(null));
+  $$('[data-stop]', v).forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
   $('#pp-theme', v).onchange = (e) => {
     paperTheme = e.target.value;
     render();
@@ -5692,6 +5829,14 @@ function openPaper(id, parentId = null) {
         <label class="field grow"><span>雑誌・出典</span><input type="text" id="pp-jour" value="${esc(p.journal)}"></label>
         <label class="field" style="width:90px"><span>年</span><input type="text" inputmode="numeric" id="pp-year" value="${esc(p.year)}"></label>
       </div>
+      <div class="row">
+        <label class="field grow"><span>PubMedの番号（PMID）</span><input type="text" inputmode="numeric" id="pp-pmid" value="${esc(p.pmid || '')}"></label>
+        <label class="field grow"><span>DOI</span><input type="text" id="pp-doi" value="${esc(p.doi || '')}"></label>
+      </div>
+      ${paperLinksHTML(p)}
+      <h3>タグ（自分で作れます）</h3>
+      <div class="choices" data-multi="pplab">${[...new Set([...paperLabels(), ...(p.labels || [])])].map((l) => `<button type="button" class="choice${(p.labels || []).includes(l) ? ' on' : ''}" data-v="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+      <div class="row" style="gap:8px;margin-top:6px"><input type="text" id="pp-newlab" class="grow" placeholder="新しいタグ（例：ジルコニア、接着）"><button type="button" class="btn sub sm" id="pp-addlab">追加</button></div>
       <h3>種類</h3>${choicesHTML('ppkind', PAPER_KINDS.map((x) => [x, x]), p.kind)}
       <h3>テーマ</h3>${multiHTML('pptheme', PAPER_THEMES, p.themes)}
       <h3>状態</h3>${choicesHTML('ppst', PAPER_STATUS, p.status)}
@@ -5710,7 +5855,8 @@ function openPaper(id, parentId = null) {
         existing
           ? `<div class="card"><h2>参考文献からたどる <span>${children.length}件</span></h2>
         ${children.map((c) => `<div class="list-item" data-child="${c.id}">↳ ${esc(c.title || '（題名なし）')} <span class="small">${esc(PAPER_STATUS.find((s) => s[0] === c.status)?.[1] || '')}</span></div>`).join('')}
-        <button type="button" class="btn sub wide" id="pp-addref" style="margin-top:8px">＋ この文献の参考文献から登録</button></div>`
+        <button type="button" class="btn wide" id="pp-refphoto" style="margin-top:8px">📷 参考文献のページを撮って、まとめて登録</button>
+        <button type="button" class="btn sub wide" id="pp-addref" style="margin-top:8px">＋ 1件ずつ登録</button></div>`
           : ''
       }
       <div class="row"><button class="btn grow" id="pp-save">保存</button>${existing ? '<button class="btn ghost" id="pp-del">削除</button>' : ''}</div>`);
@@ -5720,6 +5866,9 @@ function openPaper(id, parentId = null) {
       p.authors = $('#pp-auth', sheet).value.trim();
       p.journal = $('#pp-jour', sheet).value.trim();
       p.year = $('#pp-year', sheet).value.trim();
+      p.pmid = $('#pp-pmid', sheet).value.replace(/\D/g, '');
+      p.doi = $('#pp-doi', sheet).value.trim();
+      p.labels = readMulti(sheet, 'pplab');
       p.kind = picked(sheet, 'ppkind') || p.kind;
       p.lang = p.kind === '英語論文' ? 'en' : p.lang;
       p.themes = readMulti(sheet, 'pptheme');
@@ -5794,6 +5943,22 @@ function openPaper(id, parentId = null) {
       }
     };
     $$('[data-child]', sheet).forEach((el) => (el.onclick = () => openPaper(el.dataset.child)));
+    $('#pp-addlab', sheet).onclick = () => {
+      const l = $('#pp-newlab', sheet).value.trim();
+      if (!l) return;
+      S.settings.paperLabels = [...new Set([...(S.settings.paperLabels || []), l])];
+      save('settings');
+      const box = $('[data-multi="pplab"]', sheet);
+      const ex = $$('.choice', box).find((x) => x.dataset.v === l);
+      if (ex) ex.classList.add('on');
+      else box.insertAdjacentHTML('beforeend', `<button type="button" class="choice on" data-v="${esc(l)}">${esc(l)}</button>`);
+      $('#pp-newlab', sheet).value = '';
+    };
+    $('#pp-refphoto', sheet)?.addEventListener('click', () => {
+      sync();
+      store();
+      openRefImport(p.id);
+    });
     $('#pp-addref', sheet)?.addEventListener('click', () => {
       sync();
       store();
