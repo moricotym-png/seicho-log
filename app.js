@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 102; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 103; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -5759,7 +5759,68 @@ function openWord(id) {
 const PAPER_KINDS = ['雑誌の記事', '英語論文', '日本語論文', '書籍', 'セミナー資料'];
 const PAPER_STATUS = [['want', '読む予定'], ['get', '取り寄せ中'], ['printed', '印刷済み'], ['done', '読了']];
 const PAPER_TAGS = ['もう一度読む', '臨床にすぐ活かせる', '発表・講演の材料', 'あまり参考にならなかった', 'つまらなかった'];
-const PAPER_THEMES = ['審美補綴', '接着修復', 'フルマウス', 'ワイヤー矯正', 'マウスピース矯正', '小児矯正', 'インプラント', '再生療法', '軟組織マネジメント', 'デジタル機器', '経営', 'スタッフ'];
+const PAPER_THEMES = ['審美補綴', '接着修復', 'フルマウス', 'ワイヤー矯正', 'マウスピース矯正', '小児矯正', 'インプラント', '再生療法', '軟組織マネジメント', '歯周治療', '歯内療法', '咬合・顎関節', '義歯', '口腔外科', '予防・う蝕', 'デジタル機器', '経営', 'スタッフ'];
+let genreSpan = 'year'; // ジャンルのかたより：'3m'＝直近3か月、'year'＝今年、'all'＝これまで
+
+// 文献のジャンル（テーマ）のかたよりを、棒グラフと表で見る
+function paperGenreHTML() {
+  const t = today();
+  const from = genreSpan === '3m' ? addDays(t, -91) : genreSpan === 'year' ? t.slice(0, 4) + '-01-01' : '';
+  const done = S.papers.filter((p) => p.status === 'done' && (!from || (p.readOn || '') >= from));
+  const todo = S.papers.filter((p) => p.status !== 'done');
+  const rows = PAPER_THEMES.map((th) => {
+    const has = (p) => (p.themes || []).includes(th);
+    const allDone = S.papers.filter((p) => p.status === 'done' && has(p));
+    const last = allDone.map((p) => p.readOn || '').filter(Boolean).sort().pop() || '';
+    return { th, n: done.filter(has).length, todo: todo.filter(has).length, last };
+  });
+  const none = done.filter((p) => !(p.themes || []).length).length;
+  const noneAll = S.papers.filter((p) => !(p.themes || []).length).length;
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const avg = total / PAPER_THEMES.length;
+  const sorted = [...rows].sort((a, b) => b.n - a.n || b.todo - a.todo);
+  const zero = rows.filter((r) => !r.n);
+  const top = sorted[0];
+  const spanLabel = genreSpan === '3m' ? '直近3か月' : genreSpan === 'year' ? '今年' : 'これまで';
+  const ago = (d) => (d ? `${Math.max(0, daysBetween(d, t))}日前` : 'まだ');
+  return `<div class="card"><h2>ジャンルのかたより <span class="small">${spanLabel}に読んだ文献</span></h2>
+    ${choicesHTML('gspan', [['3m', '直近3か月'], ['year', '今年'], ['all', 'これまで']], genreSpan)}
+    ${total ? `<p class="small" style="margin:8px 0 4px">${top && top.n > avg * 2 && total >= 5 ? `いちばん多いのは<b>${esc(top.th)}</b>（${Math.round((top.n / total) * 100)}%）。` : ''}${zero.length ? `${spanLabel}まだ読んでいないジャンルが<b>${zero.length}</b>あります。` : 'すべてのジャンルを読めています。'}</p>` : `<p class="muted" style="margin:8px 0 0">${spanLabel}に読み終えた文献で、ジャンルが付いたものがまだありません。</p>`}
+    <div class="g-bars">${sorted
+      .map((r) => `<div class="g-row${r.n ? '' : ' zero'}" data-gtheme="${esc(r.th)}"><span class="g-name">${esc(r.th)}</span><span class="g-bar"><i style="width:${(r.n / max) * 100}%"></i>${r.todo ? `<s style="left:${(r.n / max) * 100}%;width:${Math.min(100 - (r.n / max) * 100, (r.todo / max) * 100)}%"></s>` : ''}</span><b>${r.n}</b></div>`)
+      .join('')}</div>
+    <div class="row small" style="gap:12px;margin-top:6px"><span><i class="lg" style="background:#7b4fb0"></i>読んだ</span><span><i class="lg" style="background:#e4d8f1"></i>読む予定（積んである）</span></div>
+    <table class="biz-t g-t"><tr><th>ジャンル</th><th>読んだ</th><th>割合</th><th>読む予定</th><th>最後に読んだ</th></tr>
+      ${sorted.map((r) => `<tr data-gtheme="${esc(r.th)}"${r.n ? '' : ' class="zero"'}><td>${esc(r.th)}</td><td>${r.n}</td><td>${total ? Math.round((r.n / total) * 100) + '%' : '-'}</td><td>${r.todo || '-'}</td><td>${ago(r.last)}</td></tr>`).join('')}
+      ${none ? `<tr><td class="muted">ジャンルなし</td><td>${none}</td><td>-</td><td>-</td><td>-</td></tr>` : ''}
+    </table>
+    <p class="muted" style="margin:6px 0 0">1つの文献に2つのジャンルが付いていれば両方に数えます。ジャンルを押すと、そのジャンルの文献だけを下に出します。灰色はまだ読んでいないジャンルです。</p>
+    ${noneAll ? `<button class="btn sub wide" data-gfix style="margin-top:8px">🏷 ジャンルが付いていない文献にジャンルを付ける（${noneAll}件）</button>` : ''}
+  </div>`;
+}
+
+// ジャンルが付いていない文献に、まとめてジャンルを付ける
+function openGenreFix() {
+  const list = S.papers.filter((p) => !(p.themes || []).length).sort((a, b) => (b.readOn || '') < (a.readOn || '') ? -1 : 1);
+  const sheet = openSheet('ジャンルを付ける', `<p class="small">当てはまるものを押してください（いくつでも）。押さなかった文献はそのままです。</p>
+    ${list.map((p) => `<div class="list-item"><b>${esc(p.title || '（題名なし）')}</b><div class="meta">${esc([p.authors, p.journal, p.year].filter(Boolean).join(' ・ '))}</div>${String(p.comment || '').trim() ? `<div class="small muted">💬 ${esc(p.comment.slice(0, 60))}${p.comment.length > 60 ? '…' : ''}</div>` : ''}${multiHTML('gf-' + p.id, PAPER_THEMES, [])}</div>`).join('')}
+    <button class="btn wide" id="gf-save">保存</button>`);
+  $('#gf-save', sheet).onclick = () => {
+    let n = 0;
+    list.forEach((p) => {
+      const th = readMulti(sheet, 'gf-' + p.id);
+      if (th.length) {
+        p.themes = th;
+        n++;
+      }
+    });
+    save('papers');
+    closeSheet();
+    toast(`${n}件にジャンルを付けました`);
+    render();
+  };
+}
 let paperFilter = 'all';
 let paperLabel = '';
 let paperTheme = '';
@@ -6277,6 +6338,7 @@ function renderPapers(v) {
       <button class="btn wide" data-paperbatch style="margin-top:10px">📷 写真からまとめて登録</button>
       <button class="btn sub wide" data-newpaper style="margin-top:8px">＋ 1件ずつ登録する（写真）</button>
     </div>
+    ${paperFilter !== 'figs' && S.papers.length ? paperGenreHTML() : ''}
     <input type="text" id="pp-q" placeholder="${paperFilter === 'figs' ? '🔍 探す（メモ、題名、テーマ）' : '🔍 探す（題名、著者、コメント）'}" value="${esc(paperQuery)}" style="margin-bottom:8px">
     <div class="subtabs">${choicesHTML('ppf', [['all', 'すべて'], ['todo', '読む予定'], ['done', '読了'], ['refs', '📚 参考文献'], ['figs', '🖼 図・表']], paperFilter)}</div>
     <div class="row" style="gap:8px;margin-bottom:10px">
@@ -6323,6 +6385,16 @@ function renderPapers(v) {
     };
   });
   $('[data-paperbatch]', v).onclick = openPaperBatch;
+  bindChoices(v, 'gspan', (x) => {
+    genreSpan = x || genreSpan;
+    render();
+  });
+  $$('[data-gtheme]', v).forEach((el) => (el.onclick = () => {
+    paperTheme = paperTheme === el.dataset.gtheme ? '' : el.dataset.gtheme;
+    render();
+    $('#pp-q')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  $('[data-gfix]', v)?.addEventListener('click', openGenreFix);
   $('[data-comopen]', v)?.addEventListener('click', () => {
     paperComOpen = !paperComOpen;
     render();
