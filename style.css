@@ -336,3 +336,7 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .tool-sum span { font-size: 10px; color: var(--muted); }
 .tool-link { padding: 4px 0; cursor: pointer; color: #2f6fb5; }
 .tool-row .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #eef2f7; color: #4a5a70; font-weight: 400; }
+.tool-grp { margin-bottom: 12px; }
+.tool-grp .ref-src { margin-top: 6px; }
+.tool-row .tag.st-want { background: #fdf1e2; color: #a45d00; }
+.tool-row .tag.st-bought { background: #e3f4ea; color: #1d7a4a; }

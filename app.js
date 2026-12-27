@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 100; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 101; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -8010,6 +8010,27 @@ const toolVerdict = (t) => TOOL_VERDICT.find((x) => x[0] === String(t.verdict))?
 const toolValue = (t) => TOOL_VALUE.find((x) => x[0] === t.value)?.[1] || '';
 const yen = (n) => (Number(n) ? `${Number(n).toLocaleString()}円` : '');
 let toolFilter = 'want';
+let toolGroup = 'new'; // 'new'＝新しい順、'paper'＝文献（出どころ）ごと
+
+// 文献（出どころ）ごとにまとめる。文献 → 動画・セミナーなど → 出どころなし の順
+function toolGroupsHTML(list) {
+  const groups = new Map();
+  for (const t of list) {
+    const pp = toolPaper(t);
+    const key = pp ? 'p:' + pp.id : t.src ? 's:' + t.src : 'z:';
+    if (!groups.has(key)) groups.set(key, { key, paper: pp, src: t.src, items: [] });
+    groups.get(key).items.push(t);
+  }
+  const order = (g) => (g.key[0] === 'p' ? 0 : g.key[0] === 's' ? 1 : 2);
+  return [...groups.values()]
+    .sort((a, b) => order(a) - order(b) || b.items.length - a.items.length)
+    .map((g) => `<div class="tool-grp">
+      <div class="ref-src"${g.paper ? ` data-tlpaper="${g.paper.id}" style="cursor:pointer"` : ''}>${g.paper ? `📄 ${esc(g.paper.title || '文献')}` : g.src ? `📰 ${esc(g.src)}` : '出どころを入れていない道具'} <span class="small">${g.items.length}点</span></div>
+      ${g.items.map(toolRowHTML).join('')}
+      ${g.paper ? `<button class="btn ghost sm" data-tlmore="${g.paper.id}">＋ この文献の道具を追加</button>` : ''}
+    </div>`)
+    .join('');
+}
 
 function toolsOfPaperHTML(p) {
   const list = S.tools.filter((t) => t.paperId === p.id);
@@ -8020,10 +8041,10 @@ function toolsOfPaperHTML(p) {
 function toolRowHTML(t) {
   return `<div class="list-item tool-row" data-tool="${t.id}">
     <img class="tool-th" alt="" data-tth="${t.photos?.[0]?.id || ''}"${t.photos?.length ? '' : ' hidden'}>
-    <div class="grow"><b>${esc(t.name || '名前なし')}</b>${t.cat ? ` <span class="tag">${esc(t.cat)}</span>` : ''}
+    <div class="grow"><b>${esc(t.name || '名前なし')}</b>${t.cat ? ` <span class="tag">${esc(t.cat)}</span>` : ''}${toolFilter === 'all' ? ` <span class="tag st-${t.status || 'want'}">${TOOL_STATUS.find((x) => x[0] === (t.status || 'want'))[1]}</span>` : ''}
       <div class="meta">${esc([t.maker, t.status === 'bought' ? yen(t.paid) || yen(t.price) : yen(t.price) && `目安 ${yen(t.price)}`].filter(Boolean).join(' ・ '))}${t.status === 'bought' && t.boughtOn ? ` ・ ${jpDate(t.boughtOn)}に購入` : ''}</div>
       ${t.status === 'bought' && (toolVerdict(t) || toolValue(t)) ? `<div class="tool-badges">${toolVerdict(t) ? `<span class="v${t.verdict}">${toolVerdict(t)}</span>` : ''}${toolValue(t) ? `<span class="p-${t.value}">${toolValue(t)}</span>` : ''}</div>` : ''}
-      ${toolSrc(t) ? `<div class="meta small">${esc(toolSrc(t))}</div>` : ''}
+      ${toolSrc(t) && toolGroup !== 'paper' ? `<div class="meta small">${esc(toolSrc(t))}</div>` : ''}
       ${t.status === 'bought' && t.feedback ? `<div class="small" style="margin-top:2px">「${esc(t.feedback.split('\n')[0].slice(0, 50))}${t.feedback.length > 50 ? '…' : ''}」</div>` : t.why ? `<div class="small muted" style="margin-top:2px">${esc(t.why.split('\n')[0].slice(0, 50))}</div>` : ''}
     </div></div>`;
 }
@@ -8031,7 +8052,7 @@ function toolRowHTML(t) {
 function renderTools(v) {
   const by = (st) => S.tools.filter((t) => (t.status || 'want') === st);
   const bought = by('bought');
-  const list = by(toolFilter).sort((a, b) => (toolFilter === 'bought' ? ((b.boughtOn || '') < (a.boughtOn || '') ? -1 : 1) : (b.created || 0) - (a.created || 0)));
+  const list = (toolFilter === 'all' ? [...S.tools] : by(toolFilter)).sort((a, b) => (toolFilter === 'bought' ? ((b.boughtOn || '') < (a.boughtOn || '') ? -1 : 1) : (b.created || 0) - (a.created || 0)));
   const spent = bought.reduce((a, t) => a + (Number(t.paid) || 0), 0);
   const cnt = (k, val) => bought.filter((t) => String(t[k]) === val).length;
   const wantSum = by('want').reduce((a, t) => a + (Number(t.price) || 0), 0);
@@ -8045,14 +8066,21 @@ function renderTools(v) {
       <div class="tool-sum two">${TOOL_VALUE.map(([k, l]) => `<div class="p-${k}"><b>${cnt('value', k)}</b><span>${l}</span></div>`).join('')}</div>
       ${spent ? `<p class="small" style="margin:6px 0 0">買った道具の合計 <b>${spent.toLocaleString()}円</b>（値段を入れたもの）</p>` : ''}</div>` : ''}
     <div class="card">
-      ${choicesHTML('tlf', TOOL_STATUS.map(([k, l]) => [k, `${l}（${by(k).length}）`]), toolFilter)}
+      ${choicesHTML('tlf', [...TOOL_STATUS.map(([k, l]) => [k, `${l}（${by(k).length}）`]), ['all', `すべて（${S.tools.length}）`]], toolFilter)}
+      <div class="row small" style="gap:6px;margin-top:8px;align-items:center">並べ方 ${choicesHTML('tlg', [['new', '新しい順'], ['paper', '文献ごと']], toolGroup)}</div>
       ${toolFilter === 'want' && wantSum ? `<p class="small muted" style="margin:6px 0 0">欲しい道具の目安の合計 ${wantSum.toLocaleString()}円</p>` : ''}
-      <div style="margin-top:6px">${list.map(toolRowHTML).join('') || `<p class="muted">${toolFilter === 'want' ? 'まだありません。文献や動画で気になった道具を写メで残しましょう。文献の画面の「🛠 この文献で見た道具」からも入れられます。' : 'まだありません。'}</p>`}</div>
+      <div style="margin-top:6px">${(toolGroup === 'paper' && list.length ? toolGroupsHTML(list) : list.map(toolRowHTML).join('')) || `<p class="muted">${toolFilter === 'want' ? 'まだありません。文献や動画で気になった道具を写メで残しましょう。文献の画面の「🛠 この文献で見た道具」からも入れられます。' : 'まだありません。'}</p>`}</div>
     </div>`;
   bindChoices(v, 'tlf', (x) => {
     toolFilter = x || toolFilter;
     render();
   });
+  bindChoices(v, 'tlg', (x) => {
+    toolGroup = x || toolGroup;
+    render();
+  });
+  $$('[data-tlpaper]', v).forEach((el) => (el.onclick = () => openPaper(el.dataset.tlpaper)));
+  $$('[data-tlmore]', v).forEach((el) => (el.onclick = () => openTool(null, { paperId: el.dataset.tlmore })));
   $$('[data-tth]', v).forEach(async (im) => im.dataset.tth && (im.src = await thumbURL(im.dataset.tth)));
   $$('[data-tool]', v).forEach((el) => (el.onclick = () => openTool(el.dataset.tool)));
   $('#tl-new', v).onclick = () => openTool(null);
