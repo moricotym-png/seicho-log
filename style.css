@@ -272,3 +272,7 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .hb-btn.on { background: var(--hc); color: #fff; }
 .hb-btn.on small { color: #fff; opacity: .9; }
 .climb-top .mt-svg { max-height: 190px; }
+
+.read-now h2 { margin-bottom: 2px; }
+.rn-list { margin-top: 10px; border-top: 1px solid var(--line); }
+.rn-item { padding: 8px 0; border-bottom: 1px solid var(--line); line-height: 1.7; }

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 92; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 93; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2117,6 +2117,48 @@ function goalCardHTML(g) {
   </div>`;
 }
 
+/* ---------- 今読んでいる本：読んだところをその都度、声でメモ ---------- */
+function readNowHTML(b) {
+  const logs = S.readLogs.filter((r) => r.bookId === b.id && r.note).sort((x, y) => (y.created || 0) - (x.created || 0));
+  const pct = bookPct(b);
+  const isEn = isYosho(b);
+  return `<div class="card read-now">
+    <h2 data-book="${b.id}" style="cursor:pointer">📖 ${esc(b.title)}</h2>
+    <div class="meta small">${esc(b.author || '')}${b.pages ? ` ・ ${b.page || 0}/${b.pages}ページ` : ''}${logs.length ? ` ・ メモ${logs.length}件` : ''}</div>
+    ${pct != null ? `<div class="meter" style="margin:6px 0 2px"><i style="width:${pct}%"></i></div>` : ''}
+    <label class="field" style="margin-top:8px"><span class="row" style="justify-content:space-between">読んだところ・感想 <span>${isEn ? voiceBtn('rn-' + b.id, 'en-US') + ' ' : ''}${voiceBtn('rn-' + b.id)}</span></span>
+      <textarea id="rn-${b.id}" rows="4" style="min-height:110px;line-height:1.7" placeholder="🎤 話す を押して、読んだところや感じたことをそのまま話してください"></textarea></label>
+    <div class="row" style="gap:8px;align-items:flex-end">
+      <label class="field" style="width:96px;margin:0"><span>ページ</span><input type="number" inputmode="numeric" id="rnp-${b.id}" placeholder="${b.page || '例 52'}"></label>
+      <label class="field" style="width:96px;margin:0"><span>分（任意）</span><input type="number" inputmode="numeric" id="rnm-${b.id}" placeholder="例 15"></label>
+      <button class="btn grow" data-rnsave="${b.id}">残す</button>
+    </div>
+    ${logs.length ? `<div class="rn-list">${logs.slice(0, 3).map((r) => `<div class="rn-item"><span class="muted small">${jpDate(r.date)}${r.page ? ` ・ ${r.page}p` : ''}</span><div>${esc(r.note).replace(/\n/g, '<br>')}</div></div>`).join('')}${logs.length > 3 ? `<button class="btn ghost sm" data-rnall="${b.id}">これまでのメモをすべて見る（${logs.length}件）</button>` : ''}</div>` : ''}
+  </div>`;
+}
+function bindReadNow(v) {
+  $$('[data-rnsave]', v).forEach((el) => (el.onclick = () => {
+    const id = el.dataset.rnsave;
+    const b = bookOf(id);
+    const note = $('#rn-' + id, v).value.trim();
+    const pg = Number($('#rnp-' + id, v).value) || '';
+    const min = Number($('#rnm-' + id, v).value) || 0;
+    if (!note && !pg && !min) return toast('話すか書いてから「残す」を押してください');
+    if (activeRec) activeRec.stop();
+    S.readLogs.push({ id: uid(), created: Date.now(), date: today(), bookId: id, minutes: min, page: pg, note });
+    if (pg) b.page = pg;
+    save('readLogs');
+    save('books');
+    toast('残しました');
+    render();
+  }));
+  $$('[data-rnall]', v).forEach((el) => (el.onclick = () => {
+    const b = bookOf(el.dataset.rnall);
+    const logs = S.readLogs.filter((r) => r.bookId === b.id && r.note).sort((x, y) => (y.created || 0) - (x.created || 0));
+    openSheet(`${b.title}のメモ`, logs.map((r) => `<div class="rn-item"><span class="muted small">${jpDate(r.date)}${r.page ? ` ・ ${r.page}p` : ''}${r.minutes ? ` ・ ${r.minutes}分` : ''}</span><div>${esc(r.note).replace(/\n/g, '<br>')}</div></div>`).join(''));
+  }));
+}
+
 function renderRead(v) {
   const t = today();
   const group = (st) => S.books.filter((b) => b.status === st && (st !== 'want' || (!b.goalId && bookPlace(b) !== 'clinic')));
@@ -2132,7 +2174,10 @@ function renderRead(v) {
       ${b.status === 'reading' ? `<button class="btn sm" data-log="${b.id}" style="margin-left:8px">読んだ</button>` : ''}</div></div>`;
   };
   const doneList = S.books.filter((b) => b.status === 'done').sort((a, b) => ((a.doneDate || '') < (b.doneDate || '') ? 1 : -1));
+  const nowBooks = S.books.filter((b) => b.status === 'reading').sort((a, b) => (bookPlace(a) === 'home' ? -1 : 0) - (bookPlace(b) === 'home' ? -1 : 0));
   v.innerHTML = `
+    ${nowBooks.map(readNowHTML).join('')}
+    ${nowBooks.length ? '' : '<div class="card"><p class="muted" style="margin:0">今読んでいる本がありません。下の「＋ 本を追加」で本を入れて「読んでいる」にすると、ここに出て、読んだところを声でメモできます。</p></div>'}
     ${readStatsHTML()}
     ${readGoals().map(goalCardHTML).join('')}
     <div class="card"><h2>読んでいる <button class="btn sub sm" data-addbook>＋ 本を追加（表紙の写真も）</button></h2>
@@ -2146,6 +2191,7 @@ function renderRead(v) {
     <div class="card"><h2>読み終えた <span class="muted">${doneList.length}冊</span></h2>${doneList.slice(0, 30).map(bookRow).join('') || '<p class="muted">なし</p>'}</div>
     <button class="btn ghost wide" data-newgoal style="margin-bottom:16px">🎯 読書の目標をつくる（本棚を1年で読む など）</button>`;
   $('[data-addbook]', v).onclick = () => openBook(null);
+  bindReadNow(v);
   $('[data-clinicphoto]', v).onclick = () => openBookPhotos('clinic');
   $('[data-newgoal]', v).onclick = () => openReadGoal(null);
   $$('[data-book]', v).forEach((el) => (el.onclick = () => openBook(el.dataset.book)));
@@ -2598,7 +2644,7 @@ function habitData() {
   const m = { eng: {}, gym: {}, paper: {}, read: {} };
   const add = (k, d, n) => d && (m[k][d] = (m[k][d] || 0) + n);
   S.engLogs.forEach((x) => add('eng', x.date, x.minutes || 0));
-  S.readLogs.forEach((r) => add(isYosho(bookOf(r.bookId)) ? 'eng' : 'read', r.date, r.minutes || 0));
+  S.readLogs.forEach((r) => add(isYosho(bookOf(r.bookId)) ? 'eng' : 'read', r.date, r.minutes || (r.note ? 0.001 : 0)));
   const dr = drillData();
   if (dr && dr.days) Object.entries(dr.days).forEach(([d, x]) => add('eng', d, Math.round((x.t || 0) / 60000)));
   S.workouts.filter((w) => !w.skipped).forEach((w) => add('gym', w.date, 1));
@@ -2663,7 +2709,7 @@ function habitsHTML() {
     }
     return n;
   })();
-  const sumText = (h) => (h.unit === '分' ? minutesLabel(h.sum) || '0分' : `${h.sum}${h.unit}`);
+  const sumText = (h) => (h.unit === '分' ? minutesLabel(Math.round(h.sum)) || '0分' : `${h.sum}${h.unit}`);
   return `<div class="card">
     <h2>3年つづける4つ <span class="muted">${gone}日目</span></h2>
     <p class="small" style="margin:0 0 4px">${start.slice(0, 4)}年${jpDate(start)} 〜 ${end.slice(0, 4)}年${jpDate(end)}（あと${Math.max(0, span - gone)}日）</p>
