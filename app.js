@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 88; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 89; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -466,6 +466,7 @@ function renderToday(v) {
         <button class="btn sub grow" data-go="drink">飲み会</button>
       </div>
       ${todayDoneHTML(date)}
+      ${isToday ? climbTodayHTML() : ''}
       <div class="row" style="gap:8px;margin-top:10px">
         <a class="btn sub grow" style="text-align:center;text-decoration:none" href="${DRILL_URL}">📘 単語ドリル</a>
         <a class="btn sub grow" style="text-align:center;text-decoration:none" href="${OPE_URL}">🦷 オペ共有</a>
@@ -2671,6 +2672,138 @@ function habitsHTML() {
   </div>`;
 }
 
+/* ---------- 山登り：4つの積み重ねを標高に（1つやった日＝8m、4つ全部の日は＋4m） ---------- */
+// 剱岳 → 富士山 → モンブラン → キリマンジャロ → アコンカグア → エベレスト。1つ登りきると次の山を0mから
+const PEAKS = [
+  { name: '剱岳', area: 'ふるさと富山', h: 2999, pts: [['富山湾', 0], ['馬場島', 760], ['早月小屋', 2224], ['山頂', 2999]] },
+  { name: '富士山', area: '日本一', h: 3776, pts: [['ふもと', 0], ['五合目', 2305], ['八合目', 3100], ['剣ヶ峰（山頂）', 3776]] },
+  { name: 'モンブラン', area: 'ヨーロッパ', h: 4806, pts: [['シャモニー', 1035], ['グーテ小屋', 3835], ['山頂', 4806]] },
+  { name: 'キリマンジャロ', area: 'アフリカ', h: 5895, pts: [['マラングゲート', 1870], ['キボハット', 4703], ['ウフルピーク（山頂）', 5895]] },
+  { name: 'アコンカグア', area: '南米', h: 6961, pts: [['プラサ・デ・ムーラス', 4300], ['キャンプ・コレラ', 5970], ['山頂', 6961]] },
+  { name: 'エベレスト', area: '世界一', h: 8849, pts: [['ベースキャンプ', 5364], ['キャンプ2', 6400], ['サウスコル', 7900], ['山頂', 8849]] },
+];
+const CLIMB_PER = 8;
+const CLIMB_BONUS = 4;
+// 日付ごとの登った高さ
+function climbDays() {
+  const m = habitData();
+  // 今までの蓄積もすべて入れる：いちばん古い記録の日から数える
+  const first = HABITS.flatMap((h) => Object.keys(m[h.k]).filter((d) => m[h.k][d] > 0)).sort()[0];
+  const start = first && first < habitStart() ? first : habitStart();
+  const t = today();
+  const out = [];
+  for (let d = start; d <= t; d = addDays(d, 1)) {
+    const n = HABITS.filter((h) => m[h.k][d] > 0).length;
+    out.push([d, n * CLIMB_PER + (n === 4 ? CLIMB_BONUS : 0)]);
+  }
+  return out;
+}
+// 合計の高さ → 今の山と、その山での標高
+function climbAt(total) {
+  let rest = total;
+  for (let i = 0; i < PEAKS.length; i++) {
+    if (rest < PEAKS[i].h) return { i, e: rest, done: false };
+    rest -= PEAKS[i].h;
+  }
+  return { i: PEAKS.length - 1, e: PEAKS[PEAKS.length - 1].h, done: true, extra: rest };
+}
+// 合計の高さ → 通った地点（[山の番号, 地点の番号]）を順に
+const marksUpTo = (total) => {
+  const out = [];
+  let base = 0;
+  PEAKS.forEach((pk, i) => {
+    pk.pts.forEach((pt, j) => pt[1] > 0 && base + pt[1] <= total && out.push([i, j, base + pt[1]]));
+    base += pk.h;
+  });
+  return out;
+};
+function climbInfo() {
+  const days = climbDays();
+  let total = 0;
+  const reached = {}; // "i-j" → その地点に着いた日
+  let k = 0;
+  const marks = marksUpTo(Infinity);
+  days.forEach(([d, m]) => {
+    total += m;
+    while (k < marks.length && marks[k][2] <= total) {
+      reached[`${marks[k][0]}-${marks[k][1]}`] = d;
+      k++;
+    }
+  });
+  const todayM = days.length ? days[days.length - 1][1] : 0;
+  const recent = days.slice(-14);
+  const pace = recent.reduce((a, x) => a + x[1], 0) / Math.max(1, recent.length);
+  return { total, todayM, pace, reached, at: climbAt(total) };
+}
+function mountainSVG(pk, e) {
+  // 左のふもとから山頂までの尾根（少しぎざぎざ）
+  const ridge = [[8, 196], [40, 172], [62, 158], [80, 128], [96, 118], [118, 84], [132, 70], [150, 40], [166, 14]];
+  const right = [[166, 14], [184, 44], [200, 52], [222, 96], [246, 120], [272, 168], [300, 196]];
+  const yAt = (h) => 196 - (h / pk.h) * 182;
+  const ptAt = (h) => {
+    const y = yAt(h);
+    for (let i = 1; i < ridge.length; i++) {
+      const [x1, y1] = ridge[i - 1], [x2, y2] = ridge[i];
+      if (y <= y1 && y >= y2) return [x1 + ((y1 - y) / (y1 - y2 || 1)) * (x2 - x1), y];
+    }
+    return ridge[ridge.length - 1];
+  };
+  const [cx, cy] = ptAt(e);
+  const snow = pk.h >= 3500 ? `<path d="M150 40 L166 14 L184 44 L174 40 L166 48 L158 38 Z" fill="#fff" opacity=".9"/>` : '';
+  const done = ridge.filter(([, y]) => y >= cy).concat([[cx, cy]]);
+  return `<svg viewBox="0 0 308 206" style="width:100%;display:block">
+    <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe6f5"/><stop offset="1" stop-color="#f3f8fb"/></linearGradient></defs>
+    <rect width="308" height="206" fill="url(#sky)" rx="10"/>
+    <path d="M${ridge.map((p) => p.join(' ')).join(' L')} L${right.slice(1).map((p) => p.join(' ')).join(' L')} Z" fill="#7d8a80"/>
+    ${snow}
+    <polyline points="${done.map((p) => p.join(',')).join(' ')}" fill="none" stroke="#f2b632" stroke-width="3" stroke-linecap="round"/>
+    ${pk.pts.filter((x) => x[1] > 0).map(([n, h]) => { const [x, y] = ptAt(h); return `<g><circle cx="${x}" cy="${y}" r="3.5" fill="${h <= e ? '#f2b632' : '#fff'}" stroke="#333" stroke-width="1"/><text x="${x - 6}" y="${y + 3}" font-size="9" text-anchor="end" fill="#223">${n} ${h.toLocaleString()}m</text></g>`; }).join('')}
+    <text x="${cx}" y="${cy - 4}" font-size="18" text-anchor="middle">🧗</text>
+    <text x="166" y="10" font-size="9" text-anchor="middle" fill="#223">🚩</text>
+  </svg>`;
+}
+function climbHTML() {
+  const c = climbInfo();
+  const { i, e, done } = c.at;
+  const pk = PEAKS[i];
+  const nextPt = pk.pts.find((x) => x[1] > e);
+  const left = nextPt ? nextPt[1] - e : 0;
+  const daysLeft = c.pace > 0 ? Math.ceil(left / c.pace) : null;
+  const badges = PEAKS.map((x, k) => {
+    const d = c.reached[`${k}-${x.pts.length - 1}`];
+    return `<span class="peak-badge${d ? ' on' : ''}">${d ? '🚩' : '⛰'} ${x.name}<small>${d ? `${d.slice(0, 4)}/${Number(d.slice(5, 7))}/${Number(d.slice(8))}登頂` : `${x.h.toLocaleString()}m`}</small></span>`;
+  }).join('');
+  return `<div class="card">
+    <h2>⛰ ${done ? '全山制覇！' : `${pk.name}に挑戦中`} <span class="muted">${pk.area}</span></h2>
+    ${mountainSVG(pk, e)}
+    <p style="margin:8px 0 2px;font-size:20px;font-weight:700">${Math.floor(e).toLocaleString()}m <span class="small muted">/ ${pk.h.toLocaleString()}m</span></p>
+    <p class="small" style="margin:0">${done ? `エベレストの上をさらに ${Math.floor(c.at.extra).toLocaleString()}m 積み重ねています。` : `次は「${esc(nextPt[0])}」まであと${Math.ceil(left)}m${daysLeft ? `（今のペースで約${daysLeft}日）` : ''}`}</p>
+    <p class="muted" style="margin:4px 0 8px">今日 +${c.todayM}m ・ 最近の1日平均 ${Math.round(c.pace)}m ・ これまでの合計 ${Math.floor(c.total).toLocaleString()}m</p>
+    <div class="peak-row">${badges}</div>
+    <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日は${CLIMB_PER * 4 + CLIMB_BONUS}m登ります。</p>
+  </div>`;
+}
+// 今日の画面：ひとこと＋着いた地点のお祝い
+function climbTodayHTML() {
+  const c = climbInfo();
+  const { i, e, done } = c.at;
+  const pk = PEAKS[i];
+  const t = today();
+  const y = addDays(t, -1);
+  const fresh = Object.entries(c.reached).filter(([, d]) => d === t || d === y).map(([key]) => key.split('-').map(Number));
+  const party = fresh.length
+    ? fresh
+        .map(([a, b]) => {
+          const P = PEAKS[a];
+          const top = b === P.pts.length - 1;
+          return `<div class="card good"><h2>${top ? `🎉 ${P.name} 登頂！` : `🚩 ${P.name}・${P.pts[b][0]}に到着`}</h2><p class="small" style="margin:0">${top ? `${P.h.toLocaleString()}mの頂上です。${a < PEAKS.length - 1 ? `次は${PEAKS[a + 1].name}（${PEAKS[a + 1].h.toLocaleString()}m）に挑みます。` : '世界一の山、制覇です！'}` : `標高${P.pts[b][1].toLocaleString()}m。この調子で山頂を目指しましょう。`}</p></div>`;
+        })
+        .join('')
+    : '';
+  const nextPt = pk.pts.find((x) => x[1] > e);
+  return `${party}<p class="small" style="margin:10px 0 0">⛰ ${done ? '全山制覇' : `${pk.name} ${Math.floor(e).toLocaleString()}m`}${nextPt ? `・${esc(nextPt[0])}まであと${Math.ceil(nextPt[1] - e)}m` : ''}（今日 +${c.todayM}m）</p>`;
+}
+
 function renderReview(v) {
   const t = today();
   const ws = reviewWeek || weekStart(t);
@@ -2690,6 +2823,7 @@ function renderReview(v) {
   const urges = days.reduce((a, d) => a + (S.days[d]?.urges || 0), 0);
 
   v.innerHTML = `
+    ${climbHTML()}
     ${habitsHTML()}
     <div class="nav">
       <button class="btn ghost sm" data-wk="-7">◀ 前の週</button>
