@@ -242,3 +242,18 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .vstar.on { color: #f5b301; }
 .fig { position: relative; }
 .fig em { position: absolute; top: 4px; left: 4px; font-style: normal; font-size: 11px; background: rgba(0,0,0,.65); color: #f5c542; padding: 1px 6px; border-radius: 8px; }
+
+.hb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.hb-table th { font-size: 11px; color: var(--muted); font-weight: 400; text-align: right; padding: 2px 3px; }
+.hb-table td { text-align: right; padding: 5px 3px; border-top: 1px solid var(--line); white-space: nowrap; }
+.hb-table td:first-child { text-align: left; font-weight: 700; }
+.hb-table em, .hb-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.hb-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.hb-head { text-align: center; font-size: 11px; color: var(--muted); }
+.hb-cell { border: 1px solid var(--line); border-radius: 6px; padding: 2px 0 3px; text-align: center; min-height: 40px; }
+.hb-cell b { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.hb-cell i { display: grid; grid-template-columns: repeat(2, 9px); gap: 2px; justify-content: center; margin-top: 2px; }
+.hb-cell em { width: 9px; height: 9px; border-radius: 50%; display: block; }
+.hb-cell.all { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.hb-cell.today { outline: 2px solid var(--ink); }
+.hb-cell.out { opacity: .35; }

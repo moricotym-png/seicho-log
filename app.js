@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 87; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 88; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2579,6 +2579,98 @@ function openBook(id) {
 
 /* ========== ふりかえり ========== */
 let reviewWeek = null;
+/* ---------- 3年つづける4つ（英語・筋トレ・文献・読書）：始めた日からのカレンダーと数字 ---------- */
+const HABITS = [
+  { k: 'eng', name: '英語', color: '#2f6fb5', unit: '分' },
+  { k: 'gym', name: '筋トレ', color: '#c0532b', unit: '回' },
+  { k: 'paper', name: '文献', color: '#7b4fb0', unit: '件' },
+  { k: 'read', name: '読書', color: '#2f8f5e', unit: '分' },
+];
+let habitMonth = '';
+const habitStart = () => {
+  const f = S.settings.firstUse ? ymd(new Date(S.settings.firstUse)) : today();
+  return S.settings.habitStart || f;
+};
+// 日付ごとの量をまとめて数える（英語＝分、筋トレ＝回（ジムか毎日の3つ）、文献＝読了件数、読書＝分）
+function habitData() {
+  const m = { eng: {}, gym: {}, paper: {}, read: {} };
+  const add = (k, d, n) => d && (m[k][d] = (m[k][d] || 0) + n);
+  S.engLogs.forEach((x) => add('eng', x.date, x.minutes || 0));
+  S.readLogs.forEach((r) => add(isYosho(bookOf(r.bookId)) ? 'eng' : 'read', r.date, r.minutes || 0));
+  const dr = drillData();
+  if (dr && dr.days) Object.entries(dr.days).forEach(([d, x]) => add('eng', d, Math.round((x.t || 0) / 60000)));
+  S.workouts.filter((w) => !w.skipped).forEach((w) => add('gym', w.date, 1));
+  Object.entries(S.days).forEach(([d, r]) => r.moves && Object.values(r.moves).some(Boolean) && !m.gym[d] && add('gym', d, 1));
+  S.papers.filter((x) => x.status === 'done' && x.readOn).forEach((x) => add('paper', x.readOn, 1));
+  return m;
+}
+function habitStats(map, start, t) {
+  const total = daysBetween(start, t) + 1;
+  let did = 0, cur = 0, best = 0, run = 0, sum = 0;
+  for (let i = 0; i < total; i++) {
+    const d = addDays(start, i);
+    if (map[d] > 0) {
+      did++;
+      run++;
+      best = Math.max(best, run);
+      sum += map[d];
+    } else run = 0;
+  }
+  // 今日まだでも、昨日まで続いていれば連続として数える
+  let d = map[t] > 0 ? t : addDays(t, -1);
+  while (d >= start && map[d] > 0) {
+    cur++;
+    d = addDays(d, -1);
+  }
+  return { total, did, cur, best, sum, rate: Math.round((did / total) * 100) };
+}
+function habitsHTML() {
+  const t = today();
+  const start = habitStart();
+  const end = addDays(start, 365 * 3);
+  const m = habitData();
+  const span = daysBetween(start, end);
+  const gone = Math.min(span, daysBetween(start, t) + 1);
+  const mon = habitMonth || t.slice(0, 7);
+  const first = parseYmd(`${mon}-01`);
+  const lead = (first.getDay() + 6) % 7;
+  const dim = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const cells = [...Array(lead).fill(''), ...[...Array(dim)].map((_, i) => `${mon}-${String(i + 1).padStart(2, '0')}`)];
+  const prev = ymd(new Date(first.getFullYear(), first.getMonth() - 1, 1)).slice(0, 7);
+  const next = ymd(new Date(first.getFullYear(), first.getMonth() + 1, 1)).slice(0, 7);
+  const cell = (d) => {
+    if (!d) return '<span></span>';
+    const on = HABITS.filter((h) => m[h.k][d] > 0);
+    const out = d < start || d > t;
+    return `<span class="hb-cell${out ? ' out' : ''}${d === t ? ' today' : ''}${on.length === 4 ? ' all' : ''}"><b>${Number(d.slice(8))}</b><i>${HABITS.map((h) => `<em style="background:${m[h.k][d] > 0 ? h.color : 'transparent'}"></em>`).join('')}</i></span>`;
+  };
+  const monDays = cells.filter((d) => d && d >= start && d <= t);
+  const st = HABITS.map((h) => ({ ...h, ...habitStats(m[h.k], start, t), month: monDays.filter((d) => m[h.k][d] > 0).length }));
+  const all4 = (() => {
+    let n = 0;
+    for (let i = 0; i < gone; i++) {
+      const d = addDays(start, i);
+      if (HABITS.every((h) => m[h.k][d] > 0)) n++;
+    }
+    return n;
+  })();
+  const sumText = (h) => (h.unit === '分' ? minutesLabel(h.sum) || '0分' : `${h.sum}${h.unit}`);
+  return `<div class="card">
+    <h2>3年つづける4つ <span class="muted">${gone}日目</span></h2>
+    <p class="small" style="margin:0 0 4px">${start.slice(0, 4)}年${jpDate(start)} 〜 ${end.slice(0, 4)}年${jpDate(end)}（あと${Math.max(0, span - gone)}日）</p>
+    <div class="meter"><i style="width:${(gone / span) * 100}%"></i></div>
+    <p class="muted" style="margin:2px 0 10px">3年のうち ${Math.round((gone / span) * 1000) / 10}% 経過 ・ 4つ全部できた日 ${all4}日</p>
+    <table class="hb-table"><tr><th></th><th>やった日</th><th>続けた率</th><th>連続</th><th>最長</th><th>合計</th></tr>
+      ${st.map((h) => `<tr><td><em style="background:${h.color}"></em>${h.name}</td><td>${h.did}日</td><td>${h.rate}%</td><td>${h.cur}日</td><td>${h.best}日</td><td>${sumText(h)}</td></tr>`).join('')}
+    </table>
+    <div class="nav" style="margin-top:12px"><button class="btn ghost sm" data-hbm="${prev}" ${prev < start.slice(0, 7) ? 'style="visibility:hidden"' : ''}>◀</button><b>${first.getFullYear()}年${first.getMonth() + 1}月</b><button class="btn ghost sm" data-hbm="${next}" ${next > t.slice(0, 7) ? 'style="visibility:hidden"' : ''}>▶</button></div>
+    <div class="hb-grid">${['月', '火', '水', '木', '金', '土', '日'].map((w) => `<span class="hb-head">${w}</span>`).join('')}${cells.map(cell).join('')}</div>
+    <div class="row small" style="gap:10px;flex-wrap:wrap;margin-top:6px">${st.map((h) => `<span><em class="hb-dot" style="background:${h.color}"></em>${h.name} ${h.month}日</span>`).join('')}<span class="muted">（この月）</span></div>
+    <p class="muted" style="margin:6px 0 0">英語は英語の記録・単語ドリル・洋書、筋トレはジムか毎日の3つ、文献は読み終えた日、読書は「読んだ」の記録で数えます。枠が濃い日は4つ全部できた日です。</p>
+    <button class="btn ghost sm" data-hbstart style="margin-top:6px">始めた日を変える</button>
+  </div>`;
+}
+
 function renderReview(v) {
   const t = today();
   const ws = reviewWeek || weekStart(t);
@@ -2598,6 +2690,7 @@ function renderReview(v) {
   const urges = days.reduce((a, d) => a + (S.days[d]?.urges || 0), 0);
 
   v.innerHTML = `
+    ${habitsHTML()}
     <div class="nav">
       <button class="btn ghost sm" data-wk="-7">◀ 前の週</button>
       <b>${jpDate(ws)} 〜 ${jpDate(we)}</b>
@@ -2647,6 +2740,19 @@ function renderReview(v) {
     ${weekWorkHTML(ws, we)}
     ${sleepCardHTML()}
     ${afterDrinkHTML()}`;
+  $$('[data-hbm]', v).forEach((b) => (b.onclick = () => {
+    habitMonth = b.dataset.hbm;
+    render();
+  }));
+  $('[data-hbstart]', v)?.addEventListener('click', () => {
+    const sheet = openSheet('3年つづける4つ：始めた日', `<label class="field"><span>始めた日（ここから3年）</span><input type="date" id="hb-start" value="${habitStart()}"></label><button class="btn wide" id="hb-save">保存</button>`);
+    $('#hb-save', sheet).onclick = () => {
+      S.settings.habitStart = $('#hb-start', sheet).value || habitStart();
+      save('settings');
+      closeSheet();
+      render();
+    };
+  });
   $$('[data-wk]', v).forEach((b) =>
     b.addEventListener('click', () => {
       reviewWeek = addDays(ws, Number(b.dataset.wk));
