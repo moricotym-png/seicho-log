@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 97; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 98; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -6517,6 +6517,7 @@ const BIZ_FIELDS = [
   ['reFirst', '再初診人数', '人'],
   ['billed', '会計人数', '人'],
   ['points', '合計点数', '点'],
+  ['rece', 'レセプト枚数（件数）', '枚'],
   ['visits', '実日数（延べ来院）', '日'],
   ['insPts', '保険人数', '人'],
   ['insPaid', '保険入金額（窓口負担）', '円'],
@@ -6546,6 +6547,7 @@ function bizCalc(r) {
     total,
     selfRate: total ? self / total : 0,
     perVisit: r.visits ? (Number(r.points) || 0) / r.visits : 0,
+    perRece: r.rece ? (Number(r.points) || 0) / r.rece : 0,
     selfPer: r.selfPts ? self / r.selfPts : 0,
   };
 }
@@ -6556,8 +6558,8 @@ const BIZ_PROMPT = `この写真は、歯科医院のレセコン（レセプト
 ・数字はカンマを取った数値。空欄は 0
 ・月計表（日単位）の写真のときは、いちばん下の「総合計」の行を、その月の数字として1か月分だけ出す。集計期間の終わりの日を "until"（YYYY-MM-DD）に入れる
 ・患者さんの氏名は、絶対に出力しない
-{"months":[{"ym":"","until":"","patients":0,"newPts":0,"reFirst":0,"billed":0,"points":0,"totalPaid":0,"visits":0,"insPts":0,"insPaid":0,"insUnpaid":0,"selfPts":0,"selfPaid":0,"selfUnpaid":0,"otherPts":0,"otherPaid":0}]}
-（月計表の項目との対応：初診人数→patients ではなく新患・初診は newPts、会計人数→billed、合計点数→points、一部負担金→insPaid、自費金額→selfPaid、その他金額→otherPaid、入金額→totalPaid、未収金→insUnpaid）`;
+{"months":[{"ym":"","until":"","patients":0,"newPts":0,"reFirst":0,"billed":0,"points":0,"rece":0,"totalPaid":0,"visits":0,"insPts":0,"insPaid":0,"insUnpaid":0,"selfPts":0,"selfPaid":0,"selfUnpaid":0,"otherPts":0,"otherPaid":0}]}
+（月計表の項目との対応：初診人数→patients ではなく新患・初診は newPts、会計人数→billed、合計点数→points、レセプト件数（枚数）→rece（表に無ければ 0）、一部負担金→insPaid、自費金額→selfPaid、その他金額→otherPaid、入金額→totalPaid、未収金→insUnpaid）`;
 
 function parseBizReply(text) {
   const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -6571,7 +6573,8 @@ function parseBizReply(text) {
     .filter((m) => /^\d{4}-\d{2}$/.test(String(m.ym || '')))
     .map((m) => {
       const r = { ym: m.ym, until: /^\d{4}-\d{2}-\d{2}$/.test(m.until || '') ? m.until : '' };
-      BIZ_KEYS.forEach((k) => (r[k] = Number(String(m[k] ?? 0).replace(/[,，円人点日]/g, '')) || 0));
+      BIZ_KEYS.forEach((k) => (r[k] = Number(String(m[k] ?? 0).replace(/[,，円人点日枚件]/g, '')) || 0));
+      if (!r.rece) delete r.rece;
       return r;
     });
 }
@@ -6587,7 +6590,7 @@ function mergeBiz(list) {
 function bizAnalysisPrompt() {
   const rows = bizSorted().map((r) => {
     const c = bizCalc(r);
-    return `${r.ym}${r.until ? `（${r.until.slice(8)}日まで）` : ''}｜推定医業収入${manY(c.total)}（保険${manY(c.ins)}・自費${manY(c.self)}・その他${manY(c.other)}）｜自費率${Math.round(c.selfRate * 100)}%｜新患${r.newPts}人・再初診${r.reFirst}人｜会計${r.billed}人｜延べ来院${r.visits}｜1来院${Math.round(c.perVisit)}点｜自費${r.selfPts}人（1人あたり${manY(c.selfPer)}）｜保険未収${yenS(r.insUnpaid)}`;
+    return `${r.ym}${r.until ? `（${r.until.slice(8)}日まで）` : ''}｜推定医業収入${manY(c.total)}（保険${manY(c.ins)}・自費${manY(c.self)}・その他${manY(c.other)}）｜自費率${Math.round(c.selfRate * 100)}%｜新患${r.newPts}人・再初診${r.reFirst}人｜会計${r.billed}人｜延べ来院${r.visits}｜1来院${Math.round(c.perVisit)}点${r.rece ? `｜レセプト${r.rece}枚（1枚${Math.round(c.perRece)}点）` : ''}｜自費${r.selfPts}人（1人あたり${manY(c.selfPer)}）｜保険未収${yenS(r.insUnpaid)}`;
   });
   return `歯科医院の院長です。経営の数字を見て、分析とアドバイスをください。保険診療より自費診療（審美補綴、インプラント、矯正、フルマウスなど）に力を入れたいと考えています。コンサルテーションはすべて院長が行っています。
 
@@ -6656,6 +6659,43 @@ function bizCompareHTML(all, yr) {
   </div>`;
 }
 
+/* ---------- 経営：年ごとのまとめ（総売上・点数・レセプト） ---------- */
+function bizYearsHTML(all) {
+  const years = [...new Set(all.map((r) => r.ym.slice(0, 4)))];
+  if (!years.length) return '';
+  const Y = years.map((y) => {
+    const rows = all.filter((r) => r.ym.startsWith(y));
+    const sum = (f) => rows.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+    const rr = rows.filter((r) => Number(r.rece) > 0);
+    const rPts = rr.reduce((a, r) => a + (Number(r.points) || 0), 0);
+    const rN = rr.reduce((a, r) => a + Number(r.rece), 0);
+    const ins = sum((r) => bizCalc(r).ins);
+    const self = sum((r) => bizCalc(r).self);
+    const other = sum((r) => bizCalc(r).other);
+    const pts = sum((r) => r.points);
+    const vis = sum((r) => r.visits);
+    return { y, n: rows.length, part: rows.some((r) => r.until), ins, self, other, total: ins + self + other, pts, vis, perVisit: vis ? pts / vis : 0, rece: rN, receMonths: rr.length, perRece: rN ? rPts / rN : 0 };
+  });
+  const anyRece = Y.some((x) => x.rece);
+  const man = (n) => `${Math.round(n / 10000).toLocaleString()}万`;
+  const row = (label, f, strong) => `<tr${strong ? ' class="yr-strong"' : ''}><td>${label}</td>${Y.map((x) => `<td>${f(x)}</td>`).join('')}</tr>`;
+  return `<div class="card"><h2>年ごとのまとめ</h2>
+    <div class="yr-scroll"><table class="biz-t yr-t">
+      <tr><th></th>${Y.map((x) => `<th>${x.y}年${x.n < 12 || x.part ? `<br><span class="small">${x.n}か月${x.part ? '*' : ''}</span>` : ''}</th>`).join('')}</tr>
+      ${row('総売上', (x) => man(x.total), true)}
+      ${row('　保険', (x) => man(x.ins))}
+      ${row('　自費', (x) => man(x.self))}
+      ${row('　その他', (x) => man(x.other))}
+      ${row('保険の合計点数', (x) => `${Math.round(x.pts / 10000).toLocaleString()}万点`)}
+      ${row('延べ来院', (x) => x.vis.toLocaleString())}
+      ${row('1来院の平均点数', (x) => (x.perVisit ? `${Math.round(x.perVisit).toLocaleString()}点` : '-'), true)}
+      ${row('レセプト枚数', (x) => (x.rece ? `${x.rece.toLocaleString()}枚${x.receMonths < x.n ? `<br><span class="small">${x.receMonths}か月分</span>` : ''}` : '-'))}
+      ${row('レセプト1枚の平均点数', (x) => (x.perRece ? `${Math.round(x.perRece).toLocaleString()}点` : '-'), true)}
+    </table></div>
+    <p class="muted" style="margin:6px 0 0">総売上＝保険（合計点数×10円）＋自費＋その他。${anyRece ? 'レセプト1枚の平均点数は、レセプト枚数を入れた月の合計点数÷枚数です。' : 'レセプト枚数は、月の数字を押して「レセプト枚数」に入れると出ます（年計表の写真から取り込むときも読み取ります）。'}</p>
+  </div>`;
+}
+
 function renderBiz(v) {
   const all = bizSorted();
   const years = [...new Set(all.map((r) => r.ym.slice(0, 4)))];
@@ -6703,6 +6743,7 @@ function renderBiz(v) {
         <div class="stat"><div class="v">${manY(lc.ins)}</div><div class="l">保険（点数×10）${diff(lc.ins, pc?.ins)}</div></div>
         <div class="stat"><div class="v">${last.newPts}人</div><div class="l">新患${prev ? `（前月${prev.newPts}人）` : ''}</div></div>
         <div class="stat"><div class="v">${Math.round(lc.perVisit).toLocaleString()}点</div><div class="l">1来院あたりの点数</div></div>
+        ${last.rece ? `<div class="stat"><div class="v">${Math.round(lc.perRece).toLocaleString()}点</div><div class="l">レセプト1枚あたり（${last.rece}枚）</div></div>` : ''}
         <div class="stat"><div class="v">${last.selfPts ? manY(lc.selfPer) : '-'}</div><div class="l">自費1人あたり</div></div>
       </div>${last.until ? '<p class="muted" style="margin:8px 0 0">月の途中の数字です。前月との差は参考にしてください。</p>' : ''}</div>`
         : ''
@@ -6722,16 +6763,18 @@ function renderBiz(v) {
       <div class="row small" style="gap:12px;margin-top:6px"><span><i class="lg" style="background:${C.ins}"></i>保険（点数×10）</span><span><i class="lg" style="background:${C.self}"></i>自費</span><span><i class="lg" style="background:${C.other}"></i>その他</span></div>
       <p class="muted" style="margin:4px 0 0">棒の上の数字は万円。＊は月の途中。棒を押すとその月の数字を直せます。</p>
       <table class="biz-t">
-        <tr><th>月</th><th>収入</th><th>自費</th><th>自費率</th><th>新患</th><th>1来院</th></tr>
+        <tr><th>月</th><th>収入</th><th>自費</th><th>自費率</th><th>新患</th><th>1来院</th>${rows.some((r) => r.rece) ? '<th>レセ枚数</th><th>1枚</th>' : ''}</tr>
         ${rows
           .map((r) => {
             const c = bizCalc(r);
-            return `<tr data-bizm="${r.ym}"><td>${Number(r.ym.slice(5))}月${r.until ? '*' : ''}</td><td>${manY(c.total)}</td><td>${manY(c.self)}</td><td>${Math.round(c.selfRate * 100)}%</td><td>${r.newPts}</td><td>${Math.round(c.perVisit)}点</td></tr>`;
+            const rc = rows.some((x) => x.rece) ? `<td>${r.rece || '-'}</td><td>${r.rece ? `${Math.round(c.perRece)}点` : '-'}</td>` : '';
+            return `<tr data-bizm="${r.ym}"><td>${Number(r.ym.slice(5))}月${r.until ? '*' : ''}</td><td>${manY(c.total)}</td><td>${manY(c.self)}</td><td>${Math.round(c.selfRate * 100)}%</td><td>${r.newPts}</td><td>${Math.round(c.perVisit)}点</td>${rc}</tr>`;
           })
           .join('')}
       </table></div>`
         : ''
     }
+    ${bizYearsHTML(all)}
     ${bizCompareHTML(all, yr)}
     <div class="card">
       <h2>数字を入れる</h2>

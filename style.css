@@ -302,3 +302,9 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .up { color: #1a8a5a; }
 .down { color: #c0392b; }
 .cmp-key { display: inline-block; width: 18px; border-top: 2px dashed #e0533a; vertical-align: middle; margin: 0 4px 0 6px; }
+
+/* 経営：年ごとのまとめ */
+.yr-scroll { overflow-x: auto; }
+.yr-t td:first-child { white-space: nowrap; }
+.yr-t th { text-align: right; line-height: 1.2; }
+.yr-t .yr-strong td { font-weight: 700; }
