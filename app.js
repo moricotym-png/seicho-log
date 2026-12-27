@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 98; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 99; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2118,8 +2118,18 @@ function goalCardHTML(g) {
 }
 
 /* ---------- 今読んでいる本：読んだところをその都度、声でメモ ---------- */
+const rnKey = (r) => `${r.date || ''} ${r.time || ''} ${String(r.created || 0).padStart(15, '0')}`;
+const rnSorted = (bookId) => S.readLogs.filter((r) => r.bookId === bookId && r.note).sort((x, y) => (rnKey(x) < rnKey(y) ? 1 : -1));
+const rnHead = (r) => `${jpDate(r.date)}${r.time ? ` ${r.time}` : ''}${r.page ? ` ・ ${r.page}p` : ''}${r.minutes ? ` ・ ${r.minutes}分` : ''}`;
+const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const RN_MINS = [5, 10, 15, 20, 30, 45, 60];
+// 読書メモの評価（複数選べる）：気持ちと、だいたいの内容
+const RN_FEEL = ['😆 面白い', '✨ ワクワク', '💡 参考になる', '🥹 感動', '🤔 考えさせられる', '😌 ほっこり', '😵 難しい', '😐 ふつう', '🥱 つまらない', '🙃 自分では選ばない本'];
+const RN_KIND = ['知識・情報', '考え方・生き方', '仕事・臨床に使える', 'お金・経営', '物語', '歴史', '子育て・家族', '英語'];
+const rnTags = (r) => [...(r.feel || []), ...(r.kind || [])];
+const rnTagsHTML = (r) => (rnTags(r).length ? `<div class="rn-tags">${rnTags(r).map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : '');
 function readNowHTML(b) {
-  const logs = S.readLogs.filter((r) => r.bookId === b.id && r.note).sort((x, y) => (y.created || 0) - (x.created || 0));
+  const logs = rnSorted(b.id);
   const pct = bookPct(b);
   const isEn = isYosho(b);
   return `<div class="card read-now">
@@ -2128,12 +2138,22 @@ function readNowHTML(b) {
     ${pct != null ? `<div class="meter" style="margin:6px 0 2px"><i style="width:${pct}%"></i></div>` : ''}
     <label class="field" style="margin-top:8px"><span class="row" style="justify-content:space-between">読んだところ・感想 <span>${isEn ? voiceBtn('rn-' + b.id, 'en-US') + ' ' : ''}${voiceBtn('rn-' + b.id)}</span></span>
       <textarea id="rn-${b.id}" rows="4" style="min-height:110px;line-height:1.7" placeholder="🎤 話す を押して、読んだところや感じたことをそのまま話してください"></textarea></label>
-    <div class="row" style="gap:8px;align-items:flex-end">
-      <label class="field" style="width:96px;margin:0"><span>ページ</span><input type="number" inputmode="numeric" id="rnp-${b.id}" placeholder="${b.page || '例 52'}"></label>
-      <label class="field" style="width:96px;margin:0"><span>分（任意）</span><input type="number" inputmode="numeric" id="rnm-${b.id}" placeholder="例 15"></label>
+    <div class="row rn-when" style="gap:8px">
+      <label class="field grow" style="margin:0"><span>読んだ日</span><input type="date" id="rnd-${b.id}" value="${today()}" max="${today()}"></label>
+      <label class="field" style="width:118px;margin:0"><span>時刻（任意）</span><input type="time" id="rnt-${b.id}" value="${nowHM()}"></label>
+    </div>
+    <div class="field" style="margin:8px 0 0"><span>だいたい何分読んだ？</span>
+      <div class="rn-mins">${RN_MINS.map((m) => `<button type="button" class="chip" data-rnmin="${b.id}:${m}">${m}分</button>`).join('')}</div></div>
+    <div class="field" style="margin:8px 0 0"><span>どうだった？（いくつでも）</span>
+      <div class="rn-mins">${RN_FEEL.map((t) => `<button type="button" class="chip" data-rntag="${b.id}|feel|${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
+    <div class="field" style="margin:8px 0 0"><span>どんな内容？（大まかに・いくつでも）</span>
+      <div class="rn-mins">${RN_KIND.map((t) => `<button type="button" class="chip kind" data-rntag="${b.id}|kind|${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
+    <div class="row" style="gap:8px;align-items:flex-end;margin-top:8px">
+      <label class="field" style="width:90px;margin:0"><span>分</span><input type="number" inputmode="numeric" id="rnm-${b.id}" placeholder="例 15"></label>
+      <label class="field" style="width:90px;margin:0"><span>ページ</span><input type="number" inputmode="numeric" id="rnp-${b.id}" placeholder="${b.page || '例 52'}"></label>
       <button class="btn grow" data-rnsave="${b.id}">残す</button>
     </div>
-    ${logs.length ? `<div class="rn-list">${logs.slice(0, 3).map((r) => `<div class="rn-item"><span class="muted small">${jpDate(r.date)}${r.page ? ` ・ ${r.page}p` : ''}</span><div>${esc(r.note).replace(/\n/g, '<br>')}</div></div>`).join('')}${logs.length > 3 ? `<button class="btn ghost sm" data-rnall="${b.id}">これまでのメモをすべて見る（${logs.length}件）</button>` : ''}</div>` : ''}
+    ${logs.length ? `<div class="rn-list">${logs.slice(0, 3).map((r) => `<div class="rn-item"><span class="muted small">${rnHead(r)}</span>${rnTagsHTML(r)}<div>${esc(r.note).replace(/\n/g, '<br>')}</div></div>`).join('')}${logs.length > 3 ? `<button class="btn ghost sm" data-rnall="${b.id}">これまでのメモをすべて見る（${logs.length}件）</button>` : ''}</div>` : ''}
   </div>`;
 }
 function bindReadNow(v) {
@@ -2143,19 +2163,35 @@ function bindReadNow(v) {
     const note = $('#rn-' + id, v).value.trim();
     const pg = Number($('#rnp-' + id, v).value) || '';
     const min = Number($('#rnm-' + id, v).value) || 0;
-    if (!note && !pg && !min) return toast('話すか書いてから「残す」を押してください');
+    const date = $('#rnd-' + id, v).value || today();
+    const time = $('#rnt-' + id, v).value || '';
+    const pick = (k) => $$(`[data-rntag^="${id}|${k}|"].on`, v).map((x) => x.dataset.rntag.split('|')[2]);
+    const feel = pick('feel');
+    const kind = pick('kind');
+    if (!note && !pg && !min && !feel.length) return toast('話すか書いてから「残す」を押してください');
+    if (date > today()) return toast('先の日付は選べません');
     if (activeRec) activeRec.stop();
-    S.readLogs.push({ id: uid(), created: Date.now(), date: today(), bookId: id, minutes: min, page: pg, note });
+    S.readLogs.push({ id: uid(), created: Date.now(), date, time, bookId: id, minutes: min, page: pg, note: note || (feel.length ? feel.join('・') : ''), feel, kind });
     if (pg) b.page = pg;
     save('readLogs');
     save('books');
-    toast('残しました');
+    toast(date === today() ? '残しました' : `${jpDate(date)}の分として残しました`);
     render();
   }));
+  $$('[data-rnmin]', v).forEach((el) => (el.onclick = () => {
+    const [id, m] = el.dataset.rnmin.split(':');
+    $('#rnm-' + id, v).value = m;
+    $$(`[data-rnmin^="${id}:"]`, v).forEach((x) => x.classList.toggle('on', x === el));
+  }));
+  $$('[data-rntag]', v).forEach((el) => (el.onclick = () => el.classList.toggle('on')));
   $$('[data-rnall]', v).forEach((el) => (el.onclick = () => {
     const b = bookOf(el.dataset.rnall);
-    const logs = S.readLogs.filter((r) => r.bookId === b.id && r.note).sort((x, y) => (y.created || 0) - (x.created || 0));
-    openSheet(`${b.title}のメモ`, logs.map((r) => `<div class="rn-item"><span class="muted small">${jpDate(r.date)}${r.page ? ` ・ ${r.page}p` : ''}${r.minutes ? ` ・ ${r.minutes}分` : ''}</span><div>${esc(r.note).replace(/\n/g, '<br>')}</div></div>`).join(''));
+    const logs = rnSorted(b.id);
+    const cnt = {};
+    logs.forEach((r) => rnTags(r).forEach((t) => (cnt[t] = (cnt[t] || 0) + 1)));
+    const top = Object.entries(cnt).sort((a, b2) => b2[1] - a[1]);
+    const mins = logs.reduce((a, r) => a + (Number(r.minutes) || 0), 0);
+    openSheet(`${b.title}のメモ`, `${top.length || mins ? `<div class="rn-sum">${mins ? `<b>合計 ${minutesLabel(mins)}</b>` : ''}${top.length ? `<div class="rn-tags">${top.map(([t, n]) => `<span>${esc(t)} ${n}</span>`).join('')}</div>` : ''}</div>` : ''}` + logs.map((r) => `<div class="rn-item"><span class="muted small">${rnHead(r)}</span>${rnTagsHTML(r)}<div>${esc(r.note).replace(/\n/g, '<br>')}</div></div>`).join(''));
   }));
 }
 

@@ -308,3 +308,13 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .yr-t td:first-child { white-space: nowrap; }
 .yr-t th { text-align: right; line-height: 1.2; }
 .yr-t .yr-strong td { font-weight: 700; }
+
+/* 読書メモ：日付・時刻・分 */
+.rn-when { margin-top: 8px; }
+.rn-mins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.rn-mins .chip { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; }
+.rn-mins .chip.on { background: #2f8f5e; color: #fff; border-color: #2f8f5e; }
+.rn-mins .chip.kind.on { background: #2f6fb5; border-color: #2f6fb5; }
+.rn-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }
+.rn-tags span { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #eef5f0; color: #2f6b4a; }
+.rn-sum { padding: 4px 0 10px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
