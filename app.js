@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 103; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 104; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2038,6 +2038,68 @@ function weekBarsHTML(fn, fmt = (x) => x || '') {
 }
 const WEEK_NOTE = '<p class="muted" style="margin:2px 0 0">下の日付は週の始まり（月曜）。いちばん右が今週です。</p>';
 
+// 本のジャンルのかたより。「娘と共通」「洋書」は内容のジャンルではないので外す
+const BOOK_META_GENRES = ['娘と共通', '洋書'];
+let bookGenreSpan = 'year';
+function bookGenreHTML() {
+  const t = today();
+  const from = bookGenreSpan === '3m' ? addDays(t, -91) : bookGenreSpan === 'year' ? t.slice(0, 4) + '-01-01' : '';
+  const gs = allGenres().filter((g) => !BOOK_META_GENRES.includes(g));
+  const inSpan = (d) => d && (!from || d >= from);
+  const done = S.books.filter((b) => b.status === 'done' && inSpan(b.doneDate));
+  const mins = {};
+  S.readLogs.filter((r) => inSpan(r.date) && Number(r.minutes)).forEach((r) => {
+    const b = bookOf(r.bookId);
+    bookGenres(b).forEach((g) => (mins[g] = (mins[g] || 0) + Number(r.minutes)));
+  });
+  const rows = gs.map((g) => {
+    const has = (b) => bookGenres(b).includes(g);
+    const last = S.books.filter((b) => b.status === 'done' && has(b)).map((b) => b.doneDate || '').filter(Boolean).sort().pop() || '';
+    return { g, n: done.filter(has).length, now: S.books.filter((b) => b.status === 'reading' && has(b)).length, want: S.books.filter((b) => b.status === 'want' && has(b)).length, min: mins[g] || 0, last };
+  });
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  const max = Math.max(1, ...rows.map((r) => r.n + r.now));
+  const sorted = [...rows].sort((a, b) => b.n - a.n || b.min - a.min || b.now - a.now);
+  const zero = rows.filter((r) => !r.n && !r.now);
+  const top = sorted[0];
+  const none = S.books.filter((b) => !bookGenres(b).filter((g) => !BOOK_META_GENRES.includes(g)).length);
+  const label = bookGenreSpan === '3m' ? '直近3か月' : bookGenreSpan === 'year' ? '今年' : 'これまで';
+  const ago = (d) => (d ? `${Math.max(0, daysBetween(d, t))}日前` : 'まだ');
+  return `<div class="card"><h2>本のジャンルのかたより <span class="small">${label}に読み終えた本</span></h2>
+    ${choicesHTML('bgspan', [['3m', '直近3か月'], ['year', '今年'], ['all', 'これまで']], bookGenreSpan)}
+    <p class="small" style="margin:8px 0 4px">${total && top.n ? `いちばん多いのは<b>${esc(top.g)}</b>（${Math.round((top.n / total) * 100)}%）。` : `${label}に読み終えた本はまだありません。`}${zero.length ? `読んでいない・読みかけもないジャンルが<b>${zero.length}</b>あります。` : ''}</p>
+    <div class="g-bars">${sorted
+      .map((r) => `<div class="g-row b${r.n || r.now ? '' : ' zero'}"><span class="g-name">${esc(r.g)}</span><span class="g-bar"><i style="width:${(r.n / max) * 100}%"></i>${r.now ? `<s style="left:${(r.n / max) * 100}%;width:${(r.now / max) * 100}%"></s>` : ''}</span><b>${r.n}</b></div>`)
+      .join('')}</div>
+    <div class="row small" style="gap:12px;margin-top:6px"><span><i class="lg" style="background:#2f8f5e"></i>読み終えた</span><span><i class="lg" style="background:#cfe8da"></i>いま読んでいる</span></div>
+    <table class="biz-t g-t"><tr><th>ジャンル</th><th>読了</th><th>割合</th><th>時間</th><th>積読</th><th>最後</th></tr>
+      ${sorted.map((r) => `<tr${r.n || r.now ? '' : ' class="zero"'}><td>${esc(r.g)}</td><td>${r.n}</td><td>${total ? Math.round((r.n / total) * 100) + '%' : '-'}</td><td>${r.min ? minutesLabel(r.min) : '-'}</td><td>${r.want || '-'}</td><td>${ago(r.last)}</td></tr>`).join('')}
+    </table>
+    <p class="muted" style="margin:6px 0 0">1冊に2つのジャンルがあれば両方に数えます。「娘と共通」「洋書」は内容のジャンルではないので外しています。読んだ時間は「読んだ」で残した分です。</p>
+    ${none.length ? `<button class="btn sub wide" data-bgfix style="margin-top:8px">🏷 ジャンルが付いていない本にジャンルを付ける（${none.length}冊）</button>` : ''}
+  </div>`;
+}
+function openBookGenreFix() {
+  const gs = allGenres();
+  const list = S.books.filter((b) => !bookGenres(b).filter((g) => !BOOK_META_GENRES.includes(g)).length);
+  const sheet = openSheet('本にジャンルを付ける', `<p class="small">当てはまるものを押してください（いくつでも）。</p>
+    ${list.map((b) => `<div class="list-item"><b>${esc(b.title)}</b><div class="meta">${esc(b.author || '')}</div>${multiHTML('bg-' + b.id, gs, bookGenres(b))}</div>`).join('')}
+    <button class="btn wide" id="bg-save">保存</button>`);
+  $('#bg-save', sheet).onclick = () => {
+    list.forEach((b) => {
+      const g = readMulti(sheet, 'bg-' + b.id);
+      if (g.length) {
+        b.genres = g;
+        b.genre = g[0];
+      }
+    });
+    save('books');
+    closeSheet();
+    toast('ジャンルを付けました');
+    render();
+  };
+}
+
 function readStatsHTML() {
   const t = today();
   const yr = t.slice(0, 4);
@@ -2216,6 +2278,7 @@ function renderRead(v) {
     ${nowBooks.map(readNowHTML).join('')}
     ${nowBooks.length ? '' : '<div class="card"><p class="muted" style="margin:0">今読んでいる本がありません。下の「＋ 本を追加」で本を入れて「読んでいる」にすると、ここに出て、読んだところを声でメモできます。</p></div>'}
     ${readStatsHTML()}
+    ${S.books.length ? bookGenreHTML() : ''}
     ${readGoals().map(goalCardHTML).join('')}
     <div class="card"><h2>読んでいる <button class="btn sub sm" data-addbook>＋ 本を追加（表紙の写真も）</button></h2>
       ${group('reading').map(bookRow).join('') || '<p class="muted">なし</p>'}
@@ -2229,6 +2292,11 @@ function renderRead(v) {
     <button class="btn ghost wide" data-newgoal style="margin-bottom:16px">🎯 読書の目標をつくる（本棚を1年で読む など）</button>`;
   $('[data-addbook]', v).onclick = () => openBook(null);
   bindReadNow(v);
+  bindChoices(v, 'bgspan', (x) => {
+    bookGenreSpan = x || bookGenreSpan;
+    render();
+  });
+  $('[data-bgfix]', v)?.addEventListener('click', openBookGenreFix);
   $('[data-clinicphoto]', v).onclick = () => openBookPhotos('clinic');
   $('[data-newgoal]', v).onclick = () => openReadGoal(null);
   $$('[data-book]', v).forEach((el) => (el.onclick = () => openBook(el.dataset.book)));

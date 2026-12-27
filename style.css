@@ -357,3 +357,8 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .g-row b { text-align: right; font-variant-numeric: tabular-nums; }
 .g-row.zero, .g-t tr.zero td { color: #a0a0a0; }
 .g-t tr[data-gtheme] { cursor: pointer; }
+.g-row.b { cursor: default; }
+.g-row.b .g-bar { background: #f0f5f2; }
+.g-row.b .g-bar i { background: #2f8f5e; }
+.g-row.b .g-bar s { background: #cfe8da; }
+.g-t th { white-space: nowrap; }
