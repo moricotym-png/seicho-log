@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 91; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 92; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -442,6 +442,7 @@ function renderToday(v) {
       <button class="btn ghost sm" data-day="1" ${isToday ? 'disabled style="visibility:hidden"' : ''}>次の日 ▶</button>
     </div>
     ${notices.join('')}
+    ${isToday ? climbTodayHTML() : ''}
 
     <div class="card">
       <h2>☀︎ 朝</h2>
@@ -466,7 +467,6 @@ function renderToday(v) {
         <button class="btn sub grow" data-go="drink">飲み会</button>
       </div>
       ${todayDoneHTML(date)}
-      ${isToday ? climbTodayHTML() : ''}
       <div class="row" style="gap:8px;margin-top:10px">
         <a class="btn sub grow" style="text-align:center;text-decoration:none" href="${DRILL_URL}">📘 単語ドリル</a>
         <a class="btn sub grow" style="text-align:center;text-decoration:none" href="${OPE_URL}">🦷 オペ共有</a>
@@ -599,6 +599,7 @@ function renderToday(v) {
     })
   );
   $('[data-urge]', v).addEventListener('click', () => openUrge(date));
+  $$('[data-hbgo]', v).forEach((b) => (b.onclick = () => habitGo(b.dataset.hbgo, date)));
   $$('[data-go]', v).forEach((b) =>
     b.addEventListener('click', () => {
       const g = b.dataset.go;
@@ -2807,7 +2808,48 @@ function climbTodayHTML() {
         .join('')
     : '';
   const nextPt = pk.pts.find((x) => x[1] > e);
-  return `${party}<div style="margin-top:10px">${mountainSVG(pk, e)}</div><p class="small" style="margin:6px 0 0">⛰ ${done ? '全山制覇' : `${pk.name} ${Math.floor(e).toLocaleString()}m`}${nextPt ? `・${esc(nextPt[0])}まであと${Math.ceil(nextPt[1] - e)}m` : ''}（今日 +${c.todayM}m）</p>`;
+  const m = habitData();
+  const btns = HABITS.map((h) => {
+    const on = m[h.k][t] > 0;
+    return `<button class="hb-btn${on ? ' on' : ''}" data-hbgo="${h.k}" style="--hc:${h.color}"><b>${on ? '✓' : '＋'}</b>${h.name}<small>${on ? `+${CLIMB_PER}m 済み` : `記録して+${CLIMB_PER}m`}</small></button>`;
+  }).join('');
+  const n = HABITS.filter((h) => m[h.k][t] > 0).length;
+  return `${party}<div class="card climb-top">
+    <h2>⛰ ${done ? '全山制覇！' : `${pk.name}に挑戦中`} <span class="muted">${Math.floor(e).toLocaleString()}m / ${pk.h.toLocaleString()}m</span></h2>
+    ${mountainSVG(pk, e)}
+    <p class="small" style="margin:6px 0 8px">${nextPt ? `次は「${esc(nextPt[0])}」まであと${Math.ceil(nextPt[1] - e)}m` : 'エベレストの上をさらに積み重ね中'}・今日 +${c.todayM}m${n === 4 ? '（4つ全部！ボーナス+' + CLIMB_BONUS + 'm）' : n ? `（あと${4 - n}つで4つ全部のボーナス）` : ''}</p>
+    <div class="hb-btns">${btns}</div>
+  </div>`;
+}
+// 今日の画面の4つのボタン
+function habitGo(k, date) {
+  if (k === 'eng') return openEngLog(date);
+  if (k === 'read') return openReadPicker(date);
+  if (k === 'gym') {
+    const sheet = openSheet('筋トレ', `<button class="btn wide" data-g="moves" style="margin-bottom:8px">船漕ぎ・四股・雑巾がけ（毎日の3つ）</button><button class="btn sub wide" data-g="wo">ジムの記録</button>`);
+    $('[data-g="moves"]', sheet).onclick = () => openMovesDay(date);
+    $('[data-g="wo"]', sheet).onclick = () => openWorkoutStart(date);
+    return;
+  }
+  const todo = S.papers.filter((x) => x.status !== 'done' && !x.fromRef).slice(0, 8);
+  const sheet = openSheet('文献', `<button class="btn wide" data-g="new" style="margin-bottom:8px">読み終えた文献を登録する</button>
+    ${todo.length ? `<p class="muted" style="margin:4px 0">読みかけ・これから読む文献を「読み終えた」にする</p>${todo.map((x) => `<button class="btn sub wide" style="margin-bottom:6px;text-align:left" data-done="${x.id}">${esc(x.title || '（題名なし）')}</button>`).join('')}` : ''}
+    <button class="btn ghost wide" data-g="list">文献の一覧を開く</button>`);
+  $('[data-g="new"]', sheet).onclick = () => openPaper(null);
+  $$('[data-done]', sheet).forEach((b) => (b.onclick = () => {
+    const x = S.papers.find((y) => y.id === b.dataset.done);
+    x.status = 'done';
+    x.readOn = date;
+    save('papers');
+    closeSheet();
+    render();
+    toast(`文献を読み終えました。+${CLIMB_PER}m`);
+  }));
+  $('[data-g="list"]', sheet).onclick = () => {
+    closeSheet();
+    workTab = 'papers';
+    $('.tabs [data-tab="consult"]').click();
+  };
 }
 
 function renderReview(v) {
