@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 94; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 95; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -6104,9 +6104,56 @@ function openRefImport(parentId, srcName = '') {
 }
 
 /* ---------- 原著を見たら：アブストラクトを見た／フルテキストまで読んだ のチェック ---------- */
-function paperChecksHTML(p) {
+/* ---------- 無料で全文が読めるか（Europe PMC で調べる。PubMed番号かDOIがあるものだけ） ---------- */
+// p.oa = { on: 調べた日, pdf: 無料PDFのURL, html: 無料の全文ページのURL }（どちらも '' なら有料）
+async function oaLookup(p) {
+  const id = p.pmid ? `EXT_ID:${p.pmid} AND SRC:MED` : p.doi ? `DOI:"${p.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}"` : '';
+  if (!id) return false;
+  const res = await fetch(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(id)}&resultType=core&format=json`);
+  if (!res.ok) throw new Error('net');
+  const r = ((await res.json()).resultList || {}).result?.[0];
+  let pdf = '';
+  let html = '';
+  if (r) {
+    const urls = (r.fullTextUrlList || {}).fullTextUrl || [];
+    const free = urls.filter((u) => ['OA', 'F'].includes(u.availabilityCode));
+    pdf = (free.find((u) => u.documentStyle === 'pdf') || {}).url || '';
+    html = (free.find((u) => u.documentStyle === 'html') || {}).url || '';
+    if (r.pmcid && r.isOpenAccess === 'Y') {
+      if (!pdf && r.hasPDF === 'Y') pdf = `https://europepmc.org/articles/${r.pmcid}?pdf=render`;
+      if (!html) html = `https://europepmc.org/article/PMC/${r.pmcid}`;
+    } else if (r.pmcid && !html && r.inEPMC === 'Y') html = `https://europepmc.org/article/PMC/${r.pmcid}`;
+  }
+  p.oa = { on: today(), pdf, html };
+  return true;
+}
+let oaRunning = false;
+async function oaAuto() {
+  if (oaRunning || !navigator.onLine) return;
+  const todo = S.papers.filter((x) => (x.pmid || x.doi) && !x.oa).slice(0, 15);
+  if (!todo.length) return;
+  oaRunning = true;
+  let n = 0;
+  for (const x of todo) {
+    try {
+      if (await oaLookup(x)) n++;
+    } catch {
+      break;
+    }
+  }
+  oaRunning = false;
+  if (n) {
+    save('papers');
+    if (tab === 'consult' && workTab === 'papers' && !$('.sheet')) render();
+  }
+}
+const oaFree = (p) => p.oa && (p.oa.pdf || p.oa.html);
+function paperChecksHTML(p, force = false) {
+  const canFull = force || oaFree(p) || p.fullOn || p.status === 'done';
+  const link = oaFree(p) ? `<a class="oa-link" href="${esc(p.oa.pdf || p.oa.html)}" target="_blank" rel="noopener" data-stop>${p.oa.pdf ? '📄 無料PDF' : '🌐 無料で全文'}</a>` : '';
+  const note = !canFull && p.oa ? '<span class="small muted">全文は有料（アブストラクトまで）</span>' : '';
   const b = (k, label, on) => `<button type="button" class="pchk${on ? ' on' : ''}" data-pchk="${k}" data-pid="${p.id}">${on ? '☑' : '☐'} ${label}${on && on !== true ? `<small>${Number(on.slice(5, 7))}/${Number(on.slice(8))}</small>` : ''}</button>`;
-  return `<div class="pchks">${b('abs', 'アブストラクト見た', p.absOn)}${b('full', '全文まで読んだ', p.fullOn || (p.status === 'done' && p.fromRef ? p.readOn || true : ''))}</div>`;
+  return `<div class="pchks">${link}${b('abs', 'アブストラクト見た', p.absOn)}${canFull ? b('full', '全文まで読んだ', p.fullOn || (p.status === 'done' && p.fromRef ? p.readOn || true : '')) : note}</div>`;
 }
 function bindPaperChecks(root, after) {
   $$('[data-pchk]', root).forEach((el) =>
@@ -6212,6 +6259,7 @@ function renderPapers(v) {
   }));
   $$('[data-stop]', v).forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
   bindPaperChecks(v);
+  oaAuto();
   $('#pp-theme', v).onchange = (e) => {
     paperTheme = e.target.value;
     render();
@@ -6237,7 +6285,7 @@ function openPaper(id, parentId = null) {
   const draw = () => {
     const sheet = openSheet(existing ? '文献' : parent ? '参考文献から登録' : '文献を登録', `
       ${parent ? `<p class="small ref-from" data-openparent style="cursor:pointer">📄 出典：「${esc(parent.title)}」の参考文献から（押すと開きます）</p>` : ''}
-      ${existing ? `<div style="margin:4px 0 8px">${paperChecksHTML(p)}</div>` : ''}
+      ${existing ? `<div style="margin:4px 0 8px">${paperChecksHTML(p, true)}${p.pmid || p.doi ? `<button type="button" class="btn ghost sm" id="pp-oa" style="margin-top:6px">🔍 無料の全文（PDF）を探す${p.oa ? `（${jpDate(p.oa.on)}に確認：${oaFree(p) ? 'あり' : 'なし'}）` : ''}</button>` : ''}</div>` : ''}
       ${!parent && (p.fromRef || p.srcName) ? `<label class="field"><span>📰 出典（どこに載っていた参考文献？）</span><input type="text" id="pp-src" list="pp-srcs" value="${esc(p.srcName || '')}" placeholder="例：辻翔太先生・雑誌の切り抜き"></label><datalist id="pp-srcs">${refSrcNames().map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
       ${photoBlockHTML(p.photos || [], (p.photos || []).length ? '図' : '表紙', PAPER_PHOTO_LABELS, '図や表は「種類」を選んでから撮ると、「図・表」の一覧でまとめて見返せます。写真を押すと、ひとことメモ（何の図か・気づき）を付けられます。')}
       <div class="card">
@@ -6337,6 +6385,19 @@ function openPaper(id, parentId = null) {
       closeSheet();
       render();
       openPaper(p.id);
+    });
+    $('#pp-oa', sheet)?.addEventListener('click', async () => {
+      toast('調べています…');
+      try {
+        await oaLookup(p);
+        save('papers');
+        toast(oaFree(p) ? '無料で読める全文が見つかりました' : '無料の全文は見つかりませんでした', 3500);
+        closeSheet();
+        render();
+        openPaper(p.id);
+      } catch {
+        toast('調べられませんでした。電波のよい所でもう一度押してください', 4000);
+      }
     });
     $('#pp-copy', sheet).onclick = async () => {
       try {

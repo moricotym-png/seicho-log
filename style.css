@@ -286,3 +286,6 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .pchk { border: 1.5px solid #b9a6d8; background: #fff; color: #5d3d8c; border-radius: 999px; padding: 6px 9px; font-size: 12.5px; font-family: inherit; font-weight: 700; }
 .pchk small { font-weight: 400; margin-left: 4px; opacity: .8; }
 .pchk.on { background: #7b4fb0; border-color: #7b4fb0; color: #fff; }
+
+.oa-link { border-radius: 999px; padding: 6px 10px; font-size: 12.5px; font-weight: 700; background: #e7f4ec; color: #1f6b43; text-decoration: none; border: 1.5px solid #9fd0b3; }
+.pchks .small.muted { align-self: center; }
