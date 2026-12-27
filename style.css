@@ -318,3 +318,21 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .rn-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }
 .rn-tags span { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #eef5f0; color: #2f6b4a; }
 .rn-sum { padding: 4px 0 10px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+
+/* 道具 */
+.tool-row { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.tool-th { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; flex: none; background: #eee; }
+.tool-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.tool-badges span { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f0f0f0; }
+.tool-badges .v5, .tool-sum .v5 b { background: #e3f4ea; color: #1d7a4a; }
+.tool-badges .v4 { background: #edf6ef; color: #2f8f5e; }
+.tool-badges .v2, .tool-badges .v1 { background: #fbecea; color: #b3412e; }
+.tool-badges .p-high { background: #fdf1e2; color: #a45d00; }
+.tool-badges .p-cheap { background: #e8f1fb; color: #2f6fb5; }
+.tool-sum { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; text-align: center; margin-top: 6px; }
+.tool-sum.two { grid-template-columns: repeat(3, 1fr); }
+.tool-sum div { background: #f7f7f5; border-radius: 8px; padding: 6px 2px; }
+.tool-sum b { display: block; font-size: 18px; background: none !important; }
+.tool-sum span { font-size: 10px; color: var(--muted); }
+.tool-link { padding: 4px 0; cursor: pointer; color: #2f6fb5; }
+.tool-row .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #eef2f7; color: #4a5a70; font-weight: 400; }

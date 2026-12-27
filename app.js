@@ -1,11 +1,11 @@
 'use strict';
-const APP_VERSION = 99; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 100; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
 /* ---------- 保存（IndexedDB） ---------- */
 const DB_NAME = 'seicho-log';
-const KEYS = ['days', 'drinks', 'workouts', 'cardio', 'body', 'books', 'readLogs', 'engLogs', 'words', 'readQs', 'consults', 'treatments', 'labs', 'labTypes', 'cases', 'notes', 'noteCats', 'chores', 'papers', 'blog', 'biz', 'bigcases', 'labOrders', 'secret', 'settings'];
+const KEYS = ['days', 'drinks', 'workouts', 'cardio', 'body', 'books', 'readLogs', 'engLogs', 'words', 'readQs', 'consults', 'treatments', 'labs', 'labTypes', 'cases', 'notes', 'noteCats', 'chores', 'papers', 'blog', 'biz', 'bigcases', 'labOrders', 'tools', 'secret', 'settings'];
 let db;
 const S = {};
 
@@ -42,6 +42,7 @@ function save(key) {
 }
 
 const DEFAULTS = {
+  tools: [],
   days: {},
   drinks: [],
   workouts: [],
@@ -3904,7 +3905,7 @@ function openTreatmentMenu() {
 /* ========== 仕事（相談・院内技工） ========== */
 let workTab = 'consult';
 function renderWork(v) {
-  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['consult', '相談'], ['lab', '院内技工'], ['clinic', '臨床ノート'], ['papers', '文献'], ['blog', 'ブログ'], ['chores', '雑務'], ['biz', '経営']], workTab)}</div><div id="work-body"></div>`;
+  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['consult', '相談'], ['lab', '院内技工'], ['clinic', '臨床ノート'], ['papers', '文献'], ['blog', 'ブログ'], ['chores', '雑務'], ['tools', '道具'], ['biz', '経営']], workTab)}</div><div id="work-body"></div>`;
   bindChoices(v, 'work', (x) => {
     workTab = x || workTab;
     render();
@@ -3916,6 +3917,7 @@ function renderWork(v) {
   else if (workTab === 'papers') renderPapers(body);
   else if (workTab === 'blog') renderBlog(body);
   else if (workTab === 'biz') renderBiz(body);
+  else if (workTab === 'tools') renderTools(body);
   else renderConsult(body);
 }
 
@@ -6355,6 +6357,7 @@ function openPaper(id, parentId = null) {
     const sheet = openSheet(existing ? '文献' : parent ? '参考文献から登録' : '文献を登録', `
       ${parent ? `<p class="small ref-from" data-openparent style="cursor:pointer">📄 出典：「${esc(parent.title)}」の参考文献から（押すと開きます）</p>` : ''}
       ${existing ? `<div style="margin:4px 0 8px">${paperChecksHTML(p, true)}${p.pmid || p.doi ? `<button type="button" class="btn ghost sm" id="pp-oa" style="margin-top:6px">🔍 無料の全文（PDF）を探す${p.oa ? `（${jpDate(p.oa.on)}に確認：${oaFree(p) ? 'あり' : 'なし'}）` : ''}</button>` : ''}</div>` : ''}
+      ${existing ? toolsOfPaperHTML(p) : ''}
       ${!parent && (p.fromRef || p.srcName) ? `<label class="field"><span>📰 出典（どこに載っていた参考文献？）</span><input type="text" id="pp-src" list="pp-srcs" value="${esc(p.srcName || '')}" placeholder="例：辻翔太先生・雑誌の切り抜き"></label><datalist id="pp-srcs">${refSrcNames().map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
       ${photoBlockHTML(p.photos || [], (p.photos || []).length ? '図' : '表紙', PAPER_PHOTO_LABELS, '図や表は「種類」を選んでから撮ると、「図・表」の一覧でまとめて見返せます。写真を押すと、ひとことメモ（何の図か・気づき）を付けられます。')}
       <div class="card">
@@ -6455,6 +6458,8 @@ function openPaper(id, parentId = null) {
       render();
       openPaper(p.id);
     });
+    $('#pp-tool', sheet)?.addEventListener('click', () => openTool(null, { paperId: p.id }));
+    $$('[data-tool]', sheet).forEach((el) => (el.onclick = () => openTool(el.dataset.tool)));
     $('#pp-oa', sheet)?.addEventListener('click', async () => {
       toast('調べています…');
       try {
@@ -7990,6 +7995,169 @@ function openBizMonth(ym) {
     closeSheet();
     render();
   });
+}
+
+/* ========== 道具（欲しい器具・機械と、買ってどうだったか） ========== */
+// S.tools：{id, created, name, maker, cat, price, why, paperId, src, url, status:'want'|'bought'|'skip', boughtOn, paid, verdict, value, feedback, photos}
+const TOOL_CATS = ['器具', '機械', '材料', 'ソフト・アプリ', '本・セミナー', 'その他'];
+const TOOL_STATUS = [['want', '欲しい'], ['bought', '買った'], ['skip', '見送り']];
+const TOOL_VERDICT = [['5', '😍 すごく良かった'], ['4', '🙂 良かった'], ['3', '😐 ふつう'], ['2', '😕 いまいち'], ['1', '😣 失敗']];
+const TOOL_VALUE = [['cheap', '安かった'], ['fair', '値段なり'], ['high', '高かった']];
+const TOOL_PHOTO_LABELS = ['道具の写真', '文献の図', '動画の画面', 'カタログ・広告', '見積もり', 'その他'];
+const toolPaper = (t) => (t.paperId ? S.papers.find((x) => x.id === t.paperId) : null);
+const toolSrc = (t) => (toolPaper(t) ? `📄 ${toolPaper(t).title}` : t.src ? `📰 ${t.src}` : '');
+const toolVerdict = (t) => TOOL_VERDICT.find((x) => x[0] === String(t.verdict))?.[1] || '';
+const toolValue = (t) => TOOL_VALUE.find((x) => x[0] === t.value)?.[1] || '';
+const yen = (n) => (Number(n) ? `${Number(n).toLocaleString()}円` : '');
+let toolFilter = 'want';
+
+function toolsOfPaperHTML(p) {
+  const list = S.tools.filter((t) => t.paperId === p.id);
+  return `<div style="margin:0 0 8px">${list.map((t) => `<div class="small tool-link" data-tool="${t.id}">🛠 ${esc(t.name || '名前なし')}${t.status === 'bought' ? ` ・ 買った${toolVerdict(t) ? ' ' + toolVerdict(t) : ''}` : t.status === 'skip' ? ' ・ 見送り' : ' ・ 欲しい'}</div>`).join('')}
+    <button type="button" class="btn ghost sm" id="pp-tool">🛠 この文献で見た道具を「欲しい道具」に入れる</button></div>`;
+}
+
+function toolRowHTML(t) {
+  return `<div class="list-item tool-row" data-tool="${t.id}">
+    <img class="tool-th" alt="" data-tth="${t.photos?.[0]?.id || ''}"${t.photos?.length ? '' : ' hidden'}>
+    <div class="grow"><b>${esc(t.name || '名前なし')}</b>${t.cat ? ` <span class="tag">${esc(t.cat)}</span>` : ''}
+      <div class="meta">${esc([t.maker, t.status === 'bought' ? yen(t.paid) || yen(t.price) : yen(t.price) && `目安 ${yen(t.price)}`].filter(Boolean).join(' ・ '))}${t.status === 'bought' && t.boughtOn ? ` ・ ${jpDate(t.boughtOn)}に購入` : ''}</div>
+      ${t.status === 'bought' && (toolVerdict(t) || toolValue(t)) ? `<div class="tool-badges">${toolVerdict(t) ? `<span class="v${t.verdict}">${toolVerdict(t)}</span>` : ''}${toolValue(t) ? `<span class="p-${t.value}">${toolValue(t)}</span>` : ''}</div>` : ''}
+      ${toolSrc(t) ? `<div class="meta small">${esc(toolSrc(t))}</div>` : ''}
+      ${t.status === 'bought' && t.feedback ? `<div class="small" style="margin-top:2px">「${esc(t.feedback.split('\n')[0].slice(0, 50))}${t.feedback.length > 50 ? '…' : ''}」</div>` : t.why ? `<div class="small muted" style="margin-top:2px">${esc(t.why.split('\n')[0].slice(0, 50))}</div>` : ''}
+    </div></div>`;
+}
+
+function renderTools(v) {
+  const by = (st) => S.tools.filter((t) => (t.status || 'want') === st);
+  const bought = by('bought');
+  const list = by(toolFilter).sort((a, b) => (toolFilter === 'bought' ? ((b.boughtOn || '') < (a.boughtOn || '') ? -1 : 1) : (b.created || 0) - (a.created || 0)));
+  const spent = bought.reduce((a, t) => a + (Number(t.paid) || 0), 0);
+  const cnt = (k, val) => bought.filter((t) => String(t[k]) === val).length;
+  const wantSum = by('want').reduce((a, t) => a + (Number(t.price) || 0), 0);
+  v.innerHTML = `
+    <div class="card"><h2>道具 <span class="small">欲しい${by('want').length}・買った${bought.length}</span></h2>
+      <p class="muted" style="margin:0 0 8px">文献や動画で見た器具・機械を写メごと残して、買ったら「どうだったか」「高かったか」を振り返ります。</p>
+      <div class="row"><label class="btn grow" style="text-align:center">📷 写メから追加<input type="file" accept="image/*" capture="environment" id="tl-cam" hidden></label><button class="btn sub grow" id="tl-new">＋ 名前から追加</button></div>
+    </div>
+    ${bought.length ? `<div class="card"><h2>買ってどうだった？</h2>
+      <div class="tool-sum">${TOOL_VERDICT.map(([k, l]) => `<div class="v${k}"><b>${cnt('verdict', k)}</b><span>${l.replace('すごく良かった', 'すごく良い').replace('良かった', '良い').replace(' ', '<br>')}</span></div>`).join('')}</div>
+      <div class="tool-sum two">${TOOL_VALUE.map(([k, l]) => `<div class="p-${k}"><b>${cnt('value', k)}</b><span>${l}</span></div>`).join('')}</div>
+      ${spent ? `<p class="small" style="margin:6px 0 0">買った道具の合計 <b>${spent.toLocaleString()}円</b>（値段を入れたもの）</p>` : ''}</div>` : ''}
+    <div class="card">
+      ${choicesHTML('tlf', TOOL_STATUS.map(([k, l]) => [k, `${l}（${by(k).length}）`]), toolFilter)}
+      ${toolFilter === 'want' && wantSum ? `<p class="small muted" style="margin:6px 0 0">欲しい道具の目安の合計 ${wantSum.toLocaleString()}円</p>` : ''}
+      <div style="margin-top:6px">${list.map(toolRowHTML).join('') || `<p class="muted">${toolFilter === 'want' ? 'まだありません。文献や動画で気になった道具を写メで残しましょう。文献の画面の「🛠 この文献で見た道具」からも入れられます。' : 'まだありません。'}</p>`}</div>
+    </div>`;
+  bindChoices(v, 'tlf', (x) => {
+    toolFilter = x || toolFilter;
+    render();
+  });
+  $$('[data-tth]', v).forEach(async (im) => im.dataset.tth && (im.src = await thumbURL(im.dataset.tth)));
+  $$('[data-tool]', v).forEach((el) => (el.onclick = () => openTool(el.dataset.tool)));
+  $('#tl-new', v).onclick = () => openTool(null);
+  $('#tl-cam', v).onchange = async (e) => {
+    const f = [...e.target.files];
+    if (!f.length) return;
+    const id = uid();
+    toast('保存しています…');
+    const photos = await addPhotos(f, id, '道具の写真');
+    openTool(null, { id, photos });
+  };
+}
+
+function openTool(id, init = {}) {
+  const existing = id ? S.tools.find((t) => t.id === id) : null;
+  const t = existing ? structuredClone(existing) : { id: init.id || uid(), created: Date.now(), name: '', maker: '', cat: null, price: '', why: '', paperId: init.paperId || null, src: '', url: '', status: 'want', boughtOn: '', paid: '', verdict: null, value: null, feedback: '', photos: init.photos || [] };
+  const papers = [...S.papers].sort((a, b) => (b.created || 0) - (a.created || 0));
+  const draw = () => {
+    const bought = t.status === 'bought';
+    const sheet = openSheet(existing ? '道具' : '欲しい道具を追加', `
+      <label class="field"><span>名前</span><input type="text" id="tl-name" value="${esc(t.name)}" placeholder="例：マイクロ用ミラー、超音波チップ"></label>
+      <div class="row" style="gap:8px"><label class="field grow" style="margin:0"><span>メーカー・型番（任意）</span><input type="text" id="tl-maker" value="${esc(t.maker)}"></label>
+        <label class="field" style="width:120px;margin:0"><span>値段の目安（円）</span><input type="number" inputmode="numeric" id="tl-price" value="${esc(t.price)}"></label></div>
+      <h3>種類</h3>${choicesHTML('tlcat', TOOL_CATS.map((x) => [x, x]), t.cat)}
+      <label class="field"><span class="row" style="justify-content:space-between">なぜ欲しい？どこが良さそう？ ${voiceBtn('tl-why')}</span><textarea id="tl-why" placeholder="例：根管内の破折ファイル除去が早くなりそう">${esc(t.why)}</textarea></label>
+      <label class="field"><span>どこで知った？（文献）</span><select id="tl-paper"><option value="">（文献から選ぶ・なし）</option>${papers.map((x) => `<option value="${x.id}"${x.id === t.paperId ? ' selected' : ''}>${esc((x.title || '').slice(0, 60))}</option>`).join('')}</select></label>
+      <label class="field"><span>文献以外なら（動画・セミナー・人など）</span><input type="text" id="tl-src" value="${esc(t.src)}" placeholder="例：YouTube ○○先生の動画、学会の展示"></label>
+      <label class="field"><span>リンク（任意）</span><input type="url" id="tl-url" value="${esc(t.url)}" placeholder="https://"></label>
+      ${t.url ? `<p class="small" style="margin:-4px 0 8px"><a href="${esc(t.url)}" target="_blank" rel="noopener">🔗 リンクを開く</a></p>` : ''}
+      ${photoBlockHTML(t.photos || [], (t.photos || []).length ? '文献の図' : '道具の写真', TOOL_PHOTO_LABELS, '文献の図、動画の画面のスクショ、カタログなどを残せます。写真はこのスマホの中だけに保存します。')}
+      <div class="card"><h2>いまの状態</h2>${choicesHTML('tlst', TOOL_STATUS, t.status)}
+      ${bought ? `
+        <div class="row" style="gap:8px;margin-top:8px"><label class="field grow" style="margin:0"><span>買った日</span><input type="date" id="tl-on" value="${esc(t.boughtOn || today())}"></label>
+          <label class="field" style="width:120px;margin:0"><span>払った金額（円）</span><input type="number" inputmode="numeric" id="tl-paid" value="${esc(t.paid)}"></label></div>
+        <h3>使ってみてどうだった？</h3>${choicesHTML('tlv', TOOL_VERDICT, t.verdict == null ? null : String(t.verdict))}
+        <h3>値段は？</h3>${choicesHTML('tlp', TOOL_VALUE, t.value)}
+        <label class="field"><span class="row" style="justify-content:space-between">ふりかえり（良かった点・いまいちな点・どんな症例で使ったか） ${voiceBtn('tl-fb')}</span><textarea id="tl-fb" style="min-height:110px">${esc(t.feedback)}</textarea></label>` : ''}
+      </div>
+      <div class="row"><button class="btn grow" id="tl-save">保存</button>${existing ? '<button class="btn ghost" id="tl-del">削除</button>' : ''}</div>`);
+    const sync = () => {
+      t.name = $('#tl-name', sheet).value.trim();
+      t.maker = $('#tl-maker', sheet).value.trim();
+      t.price = $('#tl-price', sheet).value;
+      t.cat = picked(sheet, 'tlcat');
+      t.why = $('#tl-why', sheet).value;
+      t.paperId = $('#tl-paper', sheet).value || null;
+      t.src = $('#tl-src', sheet).value.trim();
+      t.url = $('#tl-url', sheet).value.trim();
+      t.status = picked(sheet, 'tlst') || t.status;
+      if ($('#tl-on', sheet)) {
+        t.boughtOn = $('#tl-on', sheet).value;
+        t.paid = $('#tl-paid', sheet).value;
+        t.verdict = picked(sheet, 'tlv');
+        t.value = picked(sheet, 'tlp');
+        t.feedback = $('#tl-fb', sheet).value;
+      }
+    };
+    const redraw = () => {
+      const top = $('.sheet').scrollTop;
+      draw();
+      $('.sheet').scrollTop = top;
+    };
+    bindChoices(sheet, 'tlcat', () => {});
+    bindChoices(sheet, 'tlv', () => {});
+    bindChoices(sheet, 'tlp', () => {});
+    bindChoices(sheet, 'tlst', (x) => {
+      sync();
+      t.status = x || 'want';
+      if (t.status === 'bought' && !t.boughtOn) t.boughtOn = today();
+      if (t.status === 'bought' && !t.paid && t.price) t.paid = t.price;
+      redraw();
+    });
+    bindPhotoBlock(sheet, t.id, t.photos || [], (list) => {
+      sync();
+      t.photos = list;
+      const stored = S.tools.find((x) => x.id === t.id);
+      if (stored) {
+        stored.photos = list;
+        save('tools');
+      }
+      redraw();
+    });
+    $('#tl-save', sheet).onclick = () => {
+      sync();
+      if (!t.name && !(t.photos || []).length) return toast('名前を入れるか、写真を撮ってください');
+      if (!t.name) t.name = '（名前はあとで）';
+      const i = S.tools.findIndex((x) => x.id === t.id);
+      if (i >= 0) S.tools[i] = t;
+      else S.tools.push(t);
+      save('tools');
+      closeSheet();
+      toolFilter = t.status;
+      toast(t.status === 'bought' ? '残しました。買った道具のふりかえりに入ります' : '残しました');
+      render();
+    };
+    $('#tl-del', sheet)?.addEventListener('click', () => {
+      if (!confirm('この道具を消しますか？')) return;
+      S.tools = S.tools.filter((x) => x.id !== t.id);
+      (t.photos || []).forEach((ph) => photoDel(ph.id));
+      save('tools');
+      closeSheet();
+      render();
+    });
+  };
+  draw();
 }
 
 /* ========== ブログ（ネタ帳から投稿まで） ========== */
