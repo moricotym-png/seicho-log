@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 101; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 102; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -5764,6 +5764,14 @@ let paperFilter = 'all';
 let paperLabel = '';
 let paperTheme = '';
 let paperQuery = '';
+let paperComOpen = false; // 一覧のコメントを全部ひらくか（ふだんは3行まで）
+// 一覧にパッと出す、読後のコメント（音声で入れたもの）
+function paperComHTML(p) {
+  const c = String(p.comment || '').trim();
+  const f = String(p.feedback || '').trim();
+  if (!c && !f) return '';
+  return `<div class="p-com${paperComOpen ? ' open' : ''}"><div class="p-in">${c ? `💬 ${esc(c).replace(/\n/g, '<br>')}` : ''}${f ? `<div class="p-fb">🔁 ${esc(f).replace(/\n/g, '<br>')}</div>` : ''}</div></div>`;
+}
 const stars = (n) => (n ? '★'.repeat(n) + '☆'.repeat(5 - n) : '');
 
 // 「臨床にすぐ活かせる」を付けて読み終えた文献は、1週間後に「試しましたか？」と聞く
@@ -6068,7 +6076,7 @@ function refGroupsHTML(list) {
         .map(
           (p) => `<div class="list-item ref-item" data-paper="${p.id}"><b>${esc(p.title || '（題名なし）')}</b>
           <div class="meta">${esc([p.authors, p.journal, p.year].filter(Boolean).join(' ・ '))}</div>
-          <div class="meta">${esc(PAPER_STATUS.find((s) => s[0] === p.status)?.[1] || '')}${(p.labels || []).length ? ` ・ 🏷 ${esc(p.labels.map((l) => '#' + l).join(' '))}` : ''}${p.pmid || p.doi ? ` ・ <a href="${esc(paperLinks(p)[0][0])}" target="_blank" rel="noopener" data-stop>🔗 原著</a>` : ''}</div>${paperChecksHTML(p)}</div>`
+          <div class="meta">${esc(PAPER_STATUS.find((s) => s[0] === p.status)?.[1] || '')}${(p.labels || []).length ? ` ・ 🏷 ${esc(p.labels.map((l) => '#' + l).join(' '))}` : ''}${p.pmid || p.doi ? ` ・ <a href="${esc(paperLinks(p)[0][0])}" target="_blank" rel="noopener" data-stop>🔗 原著</a>` : ''}</div>${paperComHTML(p)}${paperChecksHTML(p)}</div>`
         )
         .join('')}
       ${g.key !== 'none' ? `<button class="btn ghost sm" data-refmore="${esc(g.key)}" style="margin-top:6px">＋ この出典の参考文献を追加</button>` : ''}
@@ -6275,6 +6283,7 @@ function renderPapers(v) {
       <select id="pp-theme" class="grow"><option value="">テーマ：すべて</option>${PAPER_THEMES.map((x) => `<option ${x === paperTheme ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <select id="pp-label" class="grow"><option value="">タグ：すべて</option>${paperLabels().map((x) => `<option ${x === paperLabel ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
     </div>
+    ${paperFilter !== 'figs' && S.papers.some((p) => String(p.comment || p.feedback || '').trim()) ? `<div class="row small" style="justify-content:flex-end;margin:-4px 0 8px"><button class="btn ghost sm" data-comopen>${paperComOpen ? '💬 コメントを3行までにする' : '💬 コメントを全部ひらく'}</button></div>` : ''}
     ${paperFilter === 'refs' ? '<button class="btn wide" data-refimport style="margin-bottom:10px">📷 参考文献のページを撮って登録</button>' : ''}
     ${paperFilter === 'figs' ? figsHTML(q) : paperFilter === 'refs' ? refGroupsHTML(list) : `<div class="card">${
       list
@@ -6283,6 +6292,7 @@ function renderPapers(v) {
           <div class="row" style="justify-content:space-between;align-items:flex-start"><b class="grow">${esc(p.title || '（題名なし）')}</b><span class="small" style="color:var(--warn);white-space:nowrap">${stars(p.rating)}</span></div>
           <div class="meta">${esc([p.authors, p.journal, p.year].filter(Boolean).join(' ・ '))}</div>
           <div class="meta">${esc(PAPER_STATUS.find((s) => s[0] === p.status)?.[1] || '')}${(p.themes || []).length ? ` ・ ${esc(p.themes.join('、'))}` : ''}${kids(p.id) ? ` ・ 参考文献${kids(p.id)}件` : ''}</div>
+          ${paperComHTML(p)}
           ${refSrcOf(p) ? `<div class="meta ref-from">${refSrcOf(p).paper ? '📄' : '📰'} 出典：${esc(refSrcOf(p).name)}</div>` : ''}
           ${(p.tags || []).length || (p.labels || []).length ? `<div class="meta">🏷 ${esc([...(p.labels || []).map((l) => `#${l}`), ...(p.tags || [])].join('、'))}</div>` : ''}
           ${p.pmid || p.doi ? `<div class="meta"><a href="${esc(paperLinks(p)[0][0])}" target="_blank" rel="noopener" data-stop>🔗 原著を開く</a></div>` : ''}
@@ -6313,6 +6323,10 @@ function renderPapers(v) {
     };
   });
   $('[data-paperbatch]', v).onclick = openPaperBatch;
+  $('[data-comopen]', v)?.addEventListener('click', () => {
+    paperComOpen = !paperComOpen;
+    render();
+  });
   $$('[data-paper]', v).forEach((el) => (el.onclick = () => openPaper(el.dataset.paper)));
   bindChoices(v, 'ppf', (x) => {
     paperFilter = x || 'all';

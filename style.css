@@ -340,3 +340,9 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .tool-grp .ref-src { margin-top: 6px; }
 .tool-row .tag.st-want { background: #fdf1e2; color: #a45d00; }
 .tool-row .tag.st-bought { background: #e3f4ea; color: #1d7a4a; }
+
+/* 文献の一覧に出す読後のコメント */
+.p-com { margin: 6px 0 4px; padding: 8px 10px; background: #f4f0fa; border-left: 3px solid #7b4fb0; border-radius: 6px; font-size: 13.5px; line-height: 1.6; color: var(--ink); }
+.p-com .p-in { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.p-com.open .p-in { display: block; -webkit-line-clamp: unset; }
+.p-com .p-fb { color: #555; margin-top: 2px; }
