@@ -276,3 +276,13 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .read-now h2 { margin-bottom: 2px; }
 .rn-list { margin-top: 10px; border-top: 1px solid var(--line); }
 .rn-item { padding: 8px 0; border-bottom: 1px solid var(--line); line-height: 1.7; }
+
+.ref-src { display: flex; gap: 10px; align-items: center; background: #f3eefa; border-radius: 10px; padding: 8px 10px; margin-bottom: 4px; }
+.ref-src-ic { font-size: 26px; }
+.ref-item { padding-left: 14px; border-left: 3px solid #d9cdee; }
+.ref-from { color: #7b4fb0 !important; font-weight: 700; }
+
+.pchks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.pchk { border: 1.5px solid #b9a6d8; background: #fff; color: #5d3d8c; border-radius: 999px; padding: 6px 9px; font-size: 12.5px; font-family: inherit; font-weight: 700; }
+.pchk small { font-weight: 400; margin-left: 4px; opacity: .8; }
+.pchk.on { background: #7b4fb0; border-color: #7b4fb0; color: #fff; }

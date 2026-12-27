@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 93; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 94; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2650,6 +2650,7 @@ function habitData() {
   S.workouts.filter((w) => !w.skipped).forEach((w) => add('gym', w.date, 1));
   Object.entries(S.days).forEach(([d, r]) => r.moves && Object.values(r.moves).some(Boolean) && !m.gym[d] && add('gym', d, 1));
   S.papers.filter((x) => x.status === 'done' && x.readOn).forEach((x) => add('paper', x.readOn, 1));
+  S.papers.filter((x) => x.absOn).forEach((x) => add('paper', x.absOn, 0.001));
   const from = S.settings.habitFrom || {};
   const out = {};
   Object.keys(m).forEach((k) => (out[k] = Object.fromEntries(Object.entries(m[k]).filter(([d]) => !from[k] || d >= from[k]))));
@@ -2709,7 +2710,7 @@ function habitsHTML() {
     }
     return n;
   })();
-  const sumText = (h) => (h.unit === '分' ? minutesLabel(Math.round(h.sum)) || '0分' : `${h.sum}${h.unit}`);
+  const sumText = (h) => (h.unit === '分' ? minutesLabel(Math.round(h.sum)) || '0分' : `${Math.round(h.sum)}${h.unit}`);
   return `<div class="card">
     <h2>3年つづける4つ <span class="muted">${gone}日目</span></h2>
     <p class="small" style="margin:0 0 4px">${start.slice(0, 4)}年${jpDate(start)} 〜 ${end.slice(0, 4)}年${jpDate(end)}（あと${Math.max(0, span - gone)}日）</p>
@@ -5965,14 +5966,55 @@ const REF_PROMPT = `この写真は、論文や記事の「参考文献」のリ
 - doi：DOI（分かれば。分からなければ空）
 - lang：en か ja
 読み取れないキーは空文字にしてください。`;
-function openRefImport(parentId) {
+/* ---------- 参考文献の出典（どこに載っていた参考文献か）：親の文献 or 書いた名前（例：辻翔太先生・雑誌の切り抜き） ---------- */
+const refSrcNames = () => [...new Set(S.papers.map((x) => x.srcName).filter(Boolean))];
+function refSrcOf(p) {
+  const par = p.parent ? S.papers.find((x) => x.id === p.parent) : null;
+  if (par) return { key: 'p:' + par.id, name: par.title || '（題名なし）', paper: par };
+  if (p.srcName) return { key: 's:' + p.srcName, name: p.srcName };
+  return null;
+}
+function refGroupsHTML(list) {
+  const groups = new Map();
+  list.forEach((p) => {
+    const src = refSrcOf(p) || { key: 'none', name: '出典なし' };
+    if (!groups.has(src.key)) groups.set(src.key, { ...src, items: [] });
+    groups.get(src.key).items.push(p);
+  });
+  // 親の文献そのもの（参考文献を持つ文献）も、その出典のグループとして出す
+  S.papers.forEach((x) => {
+    const k = 'p:' + x.id;
+    if (!groups.has(k) && list.some((y) => y.parent === x.id)) groups.set(k, { key: k, name: x.title, paper: x, items: [] });
+  });
+  const arr = [...groups.values()].sort((a, b) => (a.key === 'none') - (b.key === 'none') || Math.max(...b.items.map((x) => x.created || 0)) - Math.max(...a.items.map((x) => x.created || 0)));
+  if (!arr.length) return '<div class="card"><p class="muted">まだありません</p></div>';
+  return arr
+    .map((g) => {
+      const done = g.items.filter((x) => x.status === 'done').length;
+      return `<div class="card ref-group">
+      <div class="ref-src" ${g.paper ? `data-paper="${g.paper.id}"` : ''}><span class="ref-src-ic">${g.paper ? '📄' : g.key === 'none' ? '❔' : '📰'}</span><div class="grow"><div class="small muted">出典</div><b>${esc(g.name)}</b><div class="small muted">参考文献 ${g.items.length}件 ・ 読了 ${done}件</div></div></div>
+      ${g.items
+        .map(
+          (p) => `<div class="list-item ref-item" data-paper="${p.id}"><b>${esc(p.title || '（題名なし）')}</b>
+          <div class="meta">${esc([p.authors, p.journal, p.year].filter(Boolean).join(' ・ '))}</div>
+          <div class="meta">${esc(PAPER_STATUS.find((s) => s[0] === p.status)?.[1] || '')}${(p.labels || []).length ? ` ・ 🏷 ${esc(p.labels.map((l) => '#' + l).join(' '))}` : ''}${p.pmid || p.doi ? ` ・ <a href="${esc(paperLinks(p)[0][0])}" target="_blank" rel="noopener" data-stop>🔗 原著</a>` : ''}</div>${paperChecksHTML(p)}</div>`
+        )
+        .join('')}
+      ${g.key !== 'none' ? `<button class="btn ghost sm" data-refmore="${esc(g.key)}" style="margin-top:6px">＋ この出典の参考文献を追加</button>` : ''}
+    </div>`;
+    })
+    .join('');
+}
+
+function openRefImport(parentId, srcName = '') {
   const parent = parentId ? S.papers.find((x) => x.id === parentId) : null;
   let rows = [];
   let labels = [];
+  let src = srcName;
   const draw = () => {
     const all = paperLabels();
     const sheet = openSheet('参考文献を写真から登録', `
-      ${parent ? `<p class="small">↳ 「${esc(parent.title)}」の参考文献として登録します</p>` : ''}
+      ${parent ? `<p class="small">📄 出典：「${esc(parent.title)}」の参考文献として登録します</p>` : `<label class="field"><span>📰 出典（どこに載っていた参考文献？）</span><input type="text" id="rf-src" list="rf-srcs" value="${esc(src)}" placeholder="例：辻翔太先生・雑誌の切り抜き（QDT 2025年5月号）"></label><datalist id="rf-srcs">${refSrcNames().map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`}
       <div class="card">
         <p class="muted" style="margin:0 0 8px">参考文献のページを撮って、① を押してClaudeのアプリに写真と一緒に送ります。返事のコード欄をコピーして ② を押すと、一覧になります。PubMedの番号が分かったものは、原著に直接飛べます。</p>
         <div class="row"><button type="button" class="btn sub grow" id="rf-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="rf-paste">② 貼り付ける</button></div>
@@ -5993,6 +6035,7 @@ function openRefImport(parentId) {
           : ''
       }`);
     const keep = () => {
+      if ($('#rf-src', sheet)) src = $('#rf-src', sheet).value.trim();
       $$('[data-rf]', sheet).forEach((el) => (rows[el.dataset.rf].on = el.checked));
       if ($('[data-multi="rf-lab"]', sheet)) labels = readMulti(sheet, 'rf-lab');
     };
@@ -6048,7 +6091,7 @@ function openRefImport(parentId) {
       let n = 0;
       rows.forEach((r, i) => {
         if (!r.on) return;
-        S.papers.push({ id: uid(), created: now + i, title: r.title, authors: r.authors, journal: [r.journal, r.volume, r.pages].filter(Boolean).join(' '), year: r.year, kind: r.lang === 'ja' ? '日本語論文' : '英語論文', lang: r.lang, themes, status: 'want', rating: 0, tags: [], labels: [...labels], comment: '', readOn: '', minutes: '', parent: parentId || null, fromRef: true, pmid: r.pmid, doi: r.doi, photos: [] });
+        S.papers.push({ id: uid(), created: now + i, title: r.title, authors: r.authors, journal: [r.journal, r.volume, r.pages].filter(Boolean).join(' '), year: r.year, kind: r.lang === 'ja' ? '日本語論文' : '英語論文', lang: r.lang, themes, status: 'want', rating: 0, tags: [], labels: [...labels], comment: '', readOn: '', minutes: '', parent: parentId || null, srcName: parentId ? '' : src, fromRef: true, pmid: r.pmid, doi: r.doi, photos: [] });
         n++;
       });
       save('papers');
@@ -6058,6 +6101,34 @@ function openRefImport(parentId) {
     });
   };
   draw();
+}
+
+/* ---------- 原著を見たら：アブストラクトを見た／フルテキストまで読んだ のチェック ---------- */
+function paperChecksHTML(p) {
+  const b = (k, label, on) => `<button type="button" class="pchk${on ? ' on' : ''}" data-pchk="${k}" data-pid="${p.id}">${on ? '☑' : '☐'} ${label}${on && on !== true ? `<small>${Number(on.slice(5, 7))}/${Number(on.slice(8))}</small>` : ''}</button>`;
+  return `<div class="pchks">${b('abs', 'アブストラクト見た', p.absOn)}${b('full', '全文まで読んだ', p.fullOn || (p.status === 'done' && p.fromRef ? p.readOn || true : ''))}</div>`;
+}
+function bindPaperChecks(root, after) {
+  $$('[data-pchk]', root).forEach((el) =>
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const x = S.papers.find((y) => y.id === el.dataset.pid);
+      const t = today();
+      if (el.dataset.pchk === 'abs') x.absOn = x.absOn ? '' : t;
+      else if (x.fullOn || x.status === 'done') {
+        x.fullOn = '';
+        if (x.status === 'done') x.status = 'want';
+      } else {
+        x.fullOn = t;
+        x.absOn = x.absOn || t;
+        x.status = 'done';
+        x.readOn = x.readOn || t;
+      }
+      save('papers');
+      toast(el.dataset.pchk === 'abs' ? (x.absOn ? 'アブストラクト見た、にしました' : '外しました') : x.fullOn ? '全文まで読んだ（読了）にしました' : '外しました');
+      after ? after() : render();
+    })
+  );
 }
 
 function renderPapers(v) {
@@ -6087,15 +6158,17 @@ function renderPapers(v) {
       <select id="pp-label" class="grow"><option value="">タグ：すべて</option>${paperLabels().map((x) => `<option ${x === paperLabel ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
     </div>
     ${paperFilter === 'refs' ? '<button class="btn wide" data-refimport style="margin-bottom:10px">📷 参考文献のページを撮って登録</button>' : ''}
-    ${paperFilter === 'figs' ? figsHTML(q) : `<div class="card">${
+    ${paperFilter === 'figs' ? figsHTML(q) : paperFilter === 'refs' ? refGroupsHTML(list) : `<div class="card">${
       list
         .map(
           (p) => `<div class="list-item" data-paper="${p.id}">
           <div class="row" style="justify-content:space-between;align-items:flex-start"><b class="grow">${esc(p.title || '（題名なし）')}</b><span class="small" style="color:var(--warn);white-space:nowrap">${stars(p.rating)}</span></div>
           <div class="meta">${esc([p.authors, p.journal, p.year].filter(Boolean).join(' ・ '))}</div>
-          <div class="meta">${esc(PAPER_STATUS.find((s) => s[0] === p.status)?.[1] || '')}${(p.themes || []).length ? ` ・ ${esc(p.themes.join('、'))}` : ''}${p.parent ? ' ・ ↳孫引き' : ''}${kids(p.id) ? ` ・ 参考文献から${kids(p.id)}件` : ''}</div>
+          <div class="meta">${esc(PAPER_STATUS.find((s) => s[0] === p.status)?.[1] || '')}${(p.themes || []).length ? ` ・ ${esc(p.themes.join('、'))}` : ''}${kids(p.id) ? ` ・ 参考文献${kids(p.id)}件` : ''}</div>
+          ${refSrcOf(p) ? `<div class="meta ref-from">${refSrcOf(p).paper ? '📄' : '📰'} 出典：${esc(refSrcOf(p).name)}</div>` : ''}
           ${(p.tags || []).length || (p.labels || []).length ? `<div class="meta">🏷 ${esc([...(p.labels || []).map((l) => `#${l}`), ...(p.tags || [])].join('、'))}</div>` : ''}
           ${p.pmid || p.doi ? `<div class="meta"><a href="${esc(paperLinks(p)[0][0])}" target="_blank" rel="noopener" data-stop>🔗 原著を開く</a></div>` : ''}
+          ${p.fromRef || p.pmid || p.doi || p.absOn ? paperChecksHTML(p) : ''}
         </div>`
         )
         .join('') || '<p class="muted">なし</p>'
@@ -6132,7 +6205,13 @@ function renderPapers(v) {
     render();
   };
   $('[data-refimport]', v)?.addEventListener('click', () => openRefImport(null));
+  $$('[data-refmore]', v).forEach((b) => (b.onclick = () => {
+    const k = b.dataset.refmore;
+    if (k.startsWith('p:')) openRefImport(k.slice(2));
+    else openRefImport(null, k.slice(2));
+  }));
   $$('[data-stop]', v).forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
+  bindPaperChecks(v);
   $('#pp-theme', v).onchange = (e) => {
     paperTheme = e.target.value;
     render();
@@ -6157,7 +6236,9 @@ function openPaper(id, parentId = null) {
 
   const draw = () => {
     const sheet = openSheet(existing ? '文献' : parent ? '参考文献から登録' : '文献を登録', `
-      ${parent ? `<p class="small">↳ 「${esc(parent.title)}」の参考文献から</p>` : ''}
+      ${parent ? `<p class="small ref-from" data-openparent style="cursor:pointer">📄 出典：「${esc(parent.title)}」の参考文献から（押すと開きます）</p>` : ''}
+      ${existing ? `<div style="margin:4px 0 8px">${paperChecksHTML(p)}</div>` : ''}
+      ${!parent && (p.fromRef || p.srcName) ? `<label class="field"><span>📰 出典（どこに載っていた参考文献？）</span><input type="text" id="pp-src" list="pp-srcs" value="${esc(p.srcName || '')}" placeholder="例：辻翔太先生・雑誌の切り抜き"></label><datalist id="pp-srcs">${refSrcNames().map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
       ${photoBlockHTML(p.photos || [], (p.photos || []).length ? '図' : '表紙', PAPER_PHOTO_LABELS, '図や表は「種類」を選んでから撮ると、「図・表」の一覧でまとめて見返せます。写真を押すと、ひとことメモ（何の図か・気づき）を付けられます。')}
       <div class="card">
         <h2>題名などをClaudeで読み取る</h2>
@@ -6218,6 +6299,7 @@ function openPaper(id, parentId = null) {
       p.tags = readMulti(sheet, 'pptag');
       p.comment = $('#pp-com', sheet).value;
       p.readOn = $('#pp-read', sheet).value;
+      if ($('#pp-src', sheet)) p.srcName = $('#pp-src', sheet).value.trim();
       p.minutes = $('#pp-min', sheet).value;
       if (p.status === 'done' && !p.readOn) p.readOn = today();
     };
@@ -6250,6 +6332,11 @@ function openPaper(id, parentId = null) {
         save('papers');
       }
       redraw();
+    });
+    bindPaperChecks(sheet, () => {
+      closeSheet();
+      render();
+      openPaper(p.id);
     });
     $('#pp-copy', sheet).onclick = async () => {
       try {
