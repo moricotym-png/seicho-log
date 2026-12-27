@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 95; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 96; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2740,8 +2740,40 @@ const PEAKS = [
 const CLIMB_PER = 8;
 const CLIMB_BONUS = 4;
 // 日付ごとの登った高さ
+// やった分だけ上乗せ：英語10分ごと1m、筋トレ1セットごと1m、読書・文献はコメント1つごと2m
+const CLIMB_UNIT = { eng: 1, gym: 1, read: 2, paper: 2 };
+function climbExtra() {
+  const x = { eng: {}, gym: {}, read: {}, paper: {} };
+  const from = S.settings.habitFrom || {};
+  const add = (k, d, n) => d && n > 0 && !(from[k] && d < from[k]) && (x[k][d] = (x[k][d] || 0) + n);
+  // 英語：分を日ごとに足してから10分ごとに1m
+  const engMin = {};
+  S.engLogs.forEach((e) => e.date && (engMin[e.date] = (engMin[e.date] || 0) + (e.minutes || 0)));
+  S.readLogs.forEach((r) => isYosho(bookOf(r.bookId)) && r.date && (engMin[r.date] = (engMin[r.date] || 0) + (r.minutes || 0)));
+  const dr = drillData();
+  if (dr && dr.days) Object.entries(dr.days).forEach(([d, v]) => (engMin[d] = (engMin[d] || 0) + Math.round((v.t || 0) / 60000)));
+  Object.entries(engMin).forEach(([d, mi]) => add('eng', d, Math.floor(mi / 10) * CLIMB_UNIT.eng));
+  // 筋トレ：ジムのセット＋毎日の3つのセット
+  S.workouts.filter((w) => !w.skipped).forEach((w) => add('gym', w.date, (w.exercises || []).reduce((a, e) => a + (e.sets || []).filter((st) => st.reps || st.done).length, 0) * CLIMB_UNIT.gym));
+  Object.entries(S.days).forEach(([d, r]) => {
+    if (!r.moves) return;
+    const n = Object.values(r.moves).reduce((a, v) => a + (!v ? 0 : typeof v === 'object' ? (v.done || v.reps || v.area || v.minutes ? Number(v.sets) || 1 : 0) : 1), 0);
+    add('gym', d, n * CLIMB_UNIT.gym);
+  });
+  // 読書：メモ（ひとこと）1つごと、読み終えた本の感想
+  S.readLogs.forEach((r) => !isYosho(bookOf(r.bookId)) && r.note && r.note.trim() && add('read', r.date, CLIMB_UNIT.read));
+  S.books.forEach((b) => !isYosho(b) && b.review && b.review.trim() && add('read', b.doneDate, CLIMB_UNIT.read));
+  // 文献：コメントを入れた文献1つごと、図・表のメモ1つごと
+  S.papers.forEach((pa) => {
+    const d = pa.readOn || pa.absOn || (pa.created ? ymd(new Date(pa.created)) : '');
+    if (pa.comment && pa.comment.trim()) add('paper', d, CLIMB_UNIT.paper);
+    if (pa.feedback && String(pa.feedback).trim()) add('paper', d, CLIMB_UNIT.paper);
+  });
+  return x;
+}
 function climbDays() {
   const m = habitData();
+  const ex = climbExtra();
   // 今までの蓄積もすべて入れる：いちばん古い記録の日から数える
   const first = HABITS.flatMap((h) => Object.keys(m[h.k]).filter((d) => m[h.k][d] > 0)).sort()[0];
   const start = first && first < habitStart() ? first : habitStart();
@@ -2749,7 +2781,7 @@ function climbDays() {
   const out = [];
   for (let d = start; d <= t; d = addDays(d, 1)) {
     const n = HABITS.filter((h) => m[h.k][d] > 0).length;
-    out.push([d, n * CLIMB_PER + (n === 4 ? CLIMB_BONUS : 0)]);
+    out.push([d, n * CLIMB_PER + (n === 4 ? CLIMB_BONUS : 0) + HABITS.reduce((a, h) => a + (m[h.k][d] > 0 ? ex[h.k][d] || 0 : 0), 0)]);
   }
   return out;
 }
@@ -2834,7 +2866,7 @@ function climbHTML() {
     <p class="small" style="margin:0">${done ? `エベレストの上をさらに ${Math.floor(c.at.extra).toLocaleString()}m 積み重ねています。` : `次は「${esc(nextPt[0])}」まであと${Math.ceil(left)}m${daysLeft ? `（今のペースで約${daysLeft}日）` : ''}`}</p>
     <p class="muted" style="margin:4px 0 8px">今日 +${c.todayM}m ・ 最近の1日平均 ${Math.round(c.pace)}m ・ これまでの合計 ${Math.floor(c.total).toLocaleString()}m</p>
     <div class="peak-row">${badges}</div>
-    <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日は${CLIMB_PER * 4 + CLIMB_BONUS}m登ります。</p>
+    <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日はさらに${CLIMB_BONUS}m。そのうえ、やった分だけ上乗せ：英語10分ごとに1m、筋トレ1セットごとに1m、読書のメモ・文献のコメント1つごとに2m。</p>
   </div>`;
 }
 // 今日の画面：ひとこと＋着いた地点のお祝い
@@ -2856,9 +2888,10 @@ function climbTodayHTML() {
     : '';
   const nextPt = pk.pts.find((x) => x[1] > e);
   const m = habitData();
+  const ex = climbExtra();
   const btns = HABITS.map((h) => {
     const on = m[h.k][t] > 0;
-    return `<button class="hb-btn${on ? ' on' : ''}" data-hbgo="${h.k}" style="--hc:${h.color}"><b>${on ? '✓' : '＋'}</b>${h.name}<small>${on ? `+${CLIMB_PER}m 済み` : `記録して+${CLIMB_PER}m`}</small></button>`;
+    return `<button class="hb-btn${on ? ' on' : ''}" data-hbgo="${h.k}" style="--hc:${h.color}"><b>${on ? '✓' : '＋'}</b>${h.name}<small>${on ? `今日 +${CLIMB_PER + (ex[h.k][t] || 0)}m` : `記録して+${CLIMB_PER}m〜`}</small></button>`;
   }).join('');
   const n = HABITS.filter((h) => m[h.k][t] > 0).length;
   return `${party}<div class="card climb-top">
