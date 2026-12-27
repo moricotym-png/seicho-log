@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 90; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 91; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2603,7 +2603,10 @@ function habitData() {
   S.workouts.filter((w) => !w.skipped).forEach((w) => add('gym', w.date, 1));
   Object.entries(S.days).forEach(([d, r]) => r.moves && Object.values(r.moves).some(Boolean) && !m.gym[d] && add('gym', d, 1));
   S.papers.filter((x) => x.status === 'done' && x.readOn).forEach((x) => add('paper', x.readOn, 1));
-  return m;
+  const from = S.settings.habitFrom || {};
+  const out = {};
+  Object.keys(m).forEach((k) => (out[k] = Object.fromEntries(Object.entries(m[k]).filter(([d]) => !from[k] || d >= from[k]))));
+  return out;
 }
 function habitStats(map, start, t) {
   const total = daysBetween(start, t) + 1;
@@ -2646,7 +2649,11 @@ function habitsHTML() {
     return `<span class="hb-cell${out ? ' out' : ''}${d === t ? ' today' : ''}${on.length === 4 ? ' all' : ''}"><b>${Number(d.slice(8))}</b><i>${HABITS.map((h) => `<em style="background:${m[h.k][d] > 0 ? h.color : 'transparent'}"></em>`).join('')}</i></span>`;
   };
   const monDays = cells.filter((d) => d && d >= start && d <= t);
-  const st = HABITS.map((h) => ({ ...h, ...habitStats(m[h.k], start, t), month: monDays.filter((d) => m[h.k][d] > 0).length }));
+  const hFrom = (k) => {
+    const f = (S.settings.habitFrom || {})[k];
+    return f && f > start ? (f > t ? t : f) : start;
+  };
+  const st = HABITS.map((h) => ({ ...h, ...habitStats(m[h.k], hFrom(h.k), t), from: hFrom(h.k), month: monDays.filter((d) => m[h.k][d] > 0).length }));
   const all4 = (() => {
     let n = 0;
     for (let i = 0; i < gone; i++) {
@@ -2662,13 +2669,13 @@ function habitsHTML() {
     <div class="meter"><i style="width:${(gone / span) * 100}%"></i></div>
     <p class="muted" style="margin:2px 0 10px">3年のうち ${Math.round((gone / span) * 1000) / 10}% 経過 ・ 4つ全部できた日 ${all4}日</p>
     <table class="hb-table"><tr><th></th><th>やった日</th><th>続けた率</th><th>連続</th><th>最長</th><th>合計</th></tr>
-      ${st.map((h) => `<tr><td><em style="background:${h.color}"></em>${h.name}</td><td>${h.did}日</td><td>${h.rate}%</td><td>${h.cur}日</td><td>${h.best}日</td><td>${sumText(h)}</td></tr>`).join('')}
+      ${st.map((h) => `<tr><td><em style="background:${h.color}"></em>${h.name}${h.from !== start ? `<br><small class="muted" style="font-weight:400">${jpDate(h.from)}から</small>` : ''}</td><td>${h.did}日</td><td>${h.rate}%</td><td>${h.cur}日</td><td>${h.best}日</td><td>${sumText(h)}</td></tr>`).join('')}
     </table>
     <div class="nav" style="margin-top:12px"><button class="btn ghost sm" data-hbm="${prev}" ${prev < start.slice(0, 7) ? 'style="visibility:hidden"' : ''}>◀</button><b>${first.getFullYear()}年${first.getMonth() + 1}月</b><button class="btn ghost sm" data-hbm="${next}" ${next > t.slice(0, 7) ? 'style="visibility:hidden"' : ''}>▶</button></div>
     <div class="hb-grid">${['月', '火', '水', '木', '金', '土', '日'].map((w) => `<span class="hb-head">${w}</span>`).join('')}${cells.map(cell).join('')}</div>
     <div class="row small" style="gap:10px;flex-wrap:wrap;margin-top:6px">${st.map((h) => `<span><em class="hb-dot" style="background:${h.color}"></em>${h.name} ${h.month}日</span>`).join('')}<span class="muted">（この月）</span></div>
     <p class="muted" style="margin:6px 0 0">英語は英語の記録・単語ドリル・洋書、筋トレはジムか毎日の3つ、文献は読み終えた日、読書は「読んだ」の記録で数えます。枠が濃い日は4つ全部できた日です。</p>
-    <button class="btn ghost sm" data-hbstart style="margin-top:6px">始めた日を変える</button>
+    <button class="btn ghost sm" data-hbstart style="margin-top:6px">始めた日・数え始める日を変える</button>
   </div>`;
 }
 
@@ -2878,8 +2885,15 @@ function renderReview(v) {
     render();
   }));
   $('[data-hbstart]', v)?.addEventListener('click', () => {
-    const sheet = openSheet('3年つづける4つ：始めた日', `<label class="field"><span>始めた日（ここから3年）</span><input type="date" id="hb-start" value="${habitStart()}"></label><button class="btn wide" id="hb-save">保存</button>`);
+    const hf = S.settings.habitFrom || {};
+    const sheet = openSheet('3年つづける4つ：始めた日', `<label class="field"><span>始めた日（ここから3年）</span><input type="date" id="hb-start" value="${habitStart()}"></label>
+      <h3>項目ごとに数え始める日（任意）</h3>
+      <p class="muted" style="margin:0 0 6px">決意した日などから数え直したいときに入れます。その日より前の記録は、表・カレンダー・山登りに数えません（記録そのものは消えません）。</p>
+      ${HABITS.map((h) => `<label class="field"><span>${h.name}</span><input type="date" data-hbfrom="${h.k}" value="${hf[h.k] || ''}"></label>`).join('')}
+      <button class="btn wide" id="hb-save">保存</button>`);
     $('#hb-save', sheet).onclick = () => {
+      S.settings.habitFrom = {};
+      $$('[data-hbfrom]', sheet).forEach((el) => el.value && (S.settings.habitFrom[el.dataset.hbfrom] = el.value));
       S.settings.habitStart = $('#hb-start', sheet).value || habitStart();
       save('settings');
       closeSheet();
@@ -8212,6 +8226,13 @@ window.addEventListener('unhandledrejection', (e) => showError('処理', e.reaso
   }
   // 院内技工の種類に「コンサル用の資料作り」を足す（すでに使っている人にも1回だけ）
   // 院内技工の種類に「インジェクションテクニックのトレー」「モックアップ用の模型」を足す（1回だけ）
+  // 読書と文献は「決意した日（このとき昨日）」から数え直す（1回だけ）
+  if (!S.settings.habitFromSeeded) {
+    const y = addDays(today(), -1);
+    S.settings.habitFrom = { ...(S.settings.habitFrom || {}), read: y, paper: y };
+    S.settings.habitFromSeeded = true;
+    save('settings');
+  }
   if (!S.settings.injectSeeded) {
     if (!S.labTypes.some((t) => t.name === 'インジェクションテクニックのトレー')) S.labTypes.push({ id: 'l6', name: 'インジェクションテクニックのトレー', steps: ['ワックスアップ', 'トレー作製', '注入口・仕上げ'] });
     if (!S.labTypes.some((t) => t.name === 'モックアップ用の模型')) S.labTypes.push({ id: 'l7', name: 'モックアップ用の模型', steps: ['ワックスアップ・デザイン', 'プリント', '仕上げ'] });
