@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 89; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 90; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2751,9 +2751,8 @@ function mountainSVG(pk, e) {
   const [cx, cy] = ptAt(e);
   const snow = pk.h >= 3500 ? `<path d="M150 40 L166 14 L184 44 L174 40 L166 48 L158 38 Z" fill="#fff" opacity=".9"/>` : '';
   const done = ridge.filter(([, y]) => y >= cy).concat([[cx, cy]]);
-  return `<svg viewBox="0 0 308 206" style="width:100%;display:block">
-    <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe6f5"/><stop offset="1" stop-color="#f3f8fb"/></linearGradient></defs>
-    <rect width="308" height="206" fill="url(#sky)" rx="10"/>
+  return `<svg class="mt-svg" viewBox="0 0 308 206" width="308" height="206" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+    <rect width="308" height="206" fill="#dcecf6" rx="10"/>
     <path d="M${ridge.map((p) => p.join(' ')).join(' L')} L${right.slice(1).map((p) => p.join(' ')).join(' L')} Z" fill="#7d8a80"/>
     ${snow}
     <polyline points="${done.map((p) => p.join(',')).join(' ')}" fill="none" stroke="#f2b632" stroke-width="3" stroke-linecap="round"/>
@@ -2801,7 +2800,7 @@ function climbTodayHTML() {
         .join('')
     : '';
   const nextPt = pk.pts.find((x) => x[1] > e);
-  return `${party}<p class="small" style="margin:10px 0 0">⛰ ${done ? '全山制覇' : `${pk.name} ${Math.floor(e).toLocaleString()}m`}${nextPt ? `・${esc(nextPt[0])}まであと${Math.ceil(nextPt[1] - e)}m` : ''}（今日 +${c.todayM}m）</p>`;
+  return `${party}<div style="margin-top:10px">${mountainSVG(pk, e)}</div><p class="small" style="margin:6px 0 0">⛰ ${done ? '全山制覇' : `${pk.name} ${Math.floor(e).toLocaleString()}m`}${nextPt ? `・${esc(nextPt[0])}まであと${Math.ceil(nextPt[1] - e)}m` : ''}（今日 +${c.todayM}m）</p>`;
 }
 
 function renderReview(v) {
