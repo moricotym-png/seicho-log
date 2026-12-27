@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 96; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 97; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -6602,6 +6602,60 @@ function bizAnalysisPrompt() {
 ${rows.join('\n')}`;
 }
 
+/* ---------- 経営：前年の月平均（保険・自費）と、今年の毎月をくらべる ---------- */
+function bizCompareHTML(all, yr) {
+  const py = String(Number(yr) - 1);
+  const full = (r) => !r.until; // 月の途中は平均に入れない
+  const prevRows = all.filter((r) => r.ym.startsWith(py) && full(r));
+  const rows = all.filter((r) => r.ym.startsWith(yr));
+  if (!rows.length) return '';
+  if (!prevRows.length) return `<div class="card"><h2>前年の月平均とくらべる</h2><p class="muted" style="margin:0">${py}年の数字が入ると、${yr}年の毎月を${py}年の月平均（保険・自費）とくらべたグラフが出ます。下の「数字を入れる」から${py}年の年計表を取り込んでください。</p></div>`;
+  const avg = (list, f) => (list.length ? list.reduce((a, r) => a + f(r), 0) / list.length : 0);
+  const prevSelf = prevRows.filter((r) => r.selfPaid > 1000); // 自費を入れていない月は除く
+  const A = { ins: avg(prevRows, (r) => bizCalc(r).ins), self: avg(prevSelf, (r) => bizCalc(r).self) };
+  const curFull = rows.filter(full);
+  const N = { ins: avg(curFull, (r) => bizCalc(r).ins), self: avg(curFull.filter((r) => r.selfPaid > 1000), (r) => bizCalc(r).self) };
+  const pct = (a, b) => (b ? Math.round(((a - b) / b) * 100) : 0);
+  const sign = (n) => (n > 0 ? `＋${n}%` : n < 0 ? `−${Math.abs(n)}%` : '±0%');
+  const chart = (k, label, color) => {
+    if (!A[k]) return `<h3>${label}</h3><p class="muted">${py}年の${label}の数字がありません。</p>`;
+    const vals = rows.map((r) => bizCalc(r)[k]);
+    const max = Math.max(A[k] * 1.25, ...vals) || 1;
+    const H = 150;
+    const line = H - (A[k] / max) * H;
+    return `<h3>${label} <span class="small muted"><i class="cmp-key"></i>${py}年の月平均 ${manY(A[k])}</span></h3>
+    <div class="cmp-wrap"><div class="cmp-avg" style="top:${line}px"></div>
+      <div class="cmp-bars" style="height:${H}px">${rows
+        .map((r, i) => {
+          const v = vals[i];
+          const d = pct(v, A[k]);
+          const up = v >= A[k];
+          return `<div class="cmp-col" data-bizm="${r.ym}"><em class="${up ? 'up' : 'down'}">${r.until ? '' : sign(d)}</em><i style="height:${(v / max) * H}px;background:${up ? color : '#c9ced6'}${r.until ? ';opacity:.5' : ''}"></i></div>`;
+        })
+        .join('')}</div></div>
+    <div class="cmp-labels">${rows.map((r) => `<span>${Number(r.ym.slice(5))}月${r.until ? '*' : ''}</span>`).join('')}</div>`;
+  };
+  return `<div class="card">
+    <h2>前年の月平均とくらべる <span class="small">${py}年 → ${yr}年</span></h2>
+    <div class="stats">
+      <div class="stat"><div class="v">${manY(N.ins)}</div><div class="l">保険の月平均（${py}年 ${manY(A.ins)}）<br><b class="${N.ins >= A.ins ? 'up' : 'down'}">${sign(pct(N.ins, A.ins))}</b></div></div>
+      <div class="stat"><div class="v">${manY(N.self)}</div><div class="l">自費の月平均（${py}年 ${manY(A.self)}）<br><b class="${N.self >= A.self ? 'up' : 'down'}">${sign(pct(N.self, A.self))}</b></div></div>
+    </div>
+    ${chart('ins', '保険（点数×10）', '#2a78d6')}
+    ${chart('self', '自費', '#1baf7a')}
+    <table class="biz-t"><tr><th>月</th><th>保険</th><th>前年平均比</th><th>自費</th><th>前年平均比</th></tr>
+      ${rows
+        .map((r) => {
+          const c = bizCalc(r);
+          const cell = (k) => `<td class="${c[k] >= A[k] ? 'up' : 'down'}">${A[k] && !r.until ? sign(pct(c[k], A[k])) : '-'}</td>`;
+          return `<tr data-bizm="${r.ym}"><td>${Number(r.ym.slice(5))}月${r.until ? '*' : ''}</td><td>${manY(c.ins)}</td>${cell('ins')}<td>${manY(c.self)}</td>${cell('self')}</tr>`;
+        })
+        .join('')}
+    </table>
+    <p class="muted" style="margin:6px 0 0">色の付いた棒は前年の月平均以上、灰色は下回った月。点線が前年の月平均です。前年の平均は、月の途中の数字を除き、自費は自費を入れていた月だけで出しています。＊は月の途中（比べません）。</p>
+  </div>`;
+}
+
 function renderBiz(v) {
   const all = bizSorted();
   const years = [...new Set(all.map((r) => r.ym.slice(0, 4)))];
@@ -6678,6 +6732,7 @@ function renderBiz(v) {
       </table></div>`
         : ''
     }
+    ${bizCompareHTML(all, yr)}
     <div class="card">
       <h2>数字を入れる</h2>
       <p class="muted" style="margin:0 0 8px">年計表や月計表の画面を撮って、Claudeのアプリで読み取ってもらいます（患者さんの名前が写らないように撮るか、写っても読み取らないよう頼んであります）。</p>
