@@ -362,3 +362,17 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .g-row.b .g-bar i { background: #2f8f5e; }
 .g-row.b .g-bar s { background: #cfe8da; }
 .g-t th { white-space: nowrap; }
+
+/* 読書：今読んでいる本をたたむ */
+.rn-book { border-top: 1px solid var(--line); }
+.rn-book:first-of-type { border-top: 0; }
+.rn-book > summary { list-style: none; display: flex; gap: 10px; align-items: center; padding: 10px 0; cursor: pointer; }
+.rn-book > summary::-webkit-details-marker, .read-fold > summary::-webkit-details-marker { display: none; }
+.rn-open-btn { flex: none; font-size: 13px; padding: 6px 12px; border-radius: 999px; background: #2f8f5e; color: #fff; }
+.rn-book[open] .rn-open-btn { background: #eef2ef; color: var(--ink); }
+.rn-open-btn .c, .rn-book[open] .rn-open-btn .o, .read-fold .fold-h .c, .read-fold[open] .fold-h .o { display: none; }
+.rn-book[open] .rn-open-btn .c, .read-fold[open] .fold-h .c { display: inline; }
+.rn-book .read-now { padding: 0 0 12px; }
+.rn-card h2 { margin-bottom: 4px; }
+.read-fold > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+.rn-book > summary > .grow { flex: 1; min-width: 0; }

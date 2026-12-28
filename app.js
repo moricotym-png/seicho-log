@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 104; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 105; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -2191,14 +2191,21 @@ const RN_FEEL = ['😆 面白い', '✨ ワクワク', '💡 参考になる', '
 const RN_KIND = ['知識・情報', '考え方・生き方', '仕事・臨床に使える', 'お金・経営', '物語', '歴史', '子育て・家族', '英語'];
 const rnTags = (r) => [...(r.feel || []), ...(r.kind || [])];
 const rnTagsHTML = (r) => (rnTags(r).length ? `<div class="rn-tags">${rnTags(r).map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : '');
+// 今読んでいる本は、ふだんは題名だけ。押すとメモを書く欄と詳しい内容がひらく
+const rnOpen = new Set();
+let readFoldOpen = false;
 function readNowHTML(b) {
   const logs = rnSorted(b.id);
   const pct = bookPct(b);
   const isEn = isYosho(b);
-  return `<div class="card read-now">
-    <h2 data-book="${b.id}" style="cursor:pointer">📖 ${esc(b.title)}</h2>
-    <div class="meta small">${esc(b.author || '')}${b.pages ? ` ・ ${b.page || 0}/${b.pages}ページ` : ''}${logs.length ? ` ・ メモ${logs.length}件` : ''}</div>
-    ${pct != null ? `<div class="meter" style="margin:6px 0 2px"><i style="width:${pct}%"></i></div>` : ''}
+  const lastLog = logs[0];
+  return `<details class="rn-book" data-rnid="${b.id}"${rnOpen.has(b.id) ? ' open' : ''}>
+    <summary><div class="grow"><b>${esc(b.title)}</b>
+      <div class="meta small">${esc(b.author || '')}${b.pages ? ` ・ ${b.page || 0}/${b.pages}p` : ''}${logs.length ? ` ・ メモ${logs.length}件` : ''}${lastLog ? ` ・ 最後 ${jpDate(lastLog.date)}` : ''}</div>
+      ${pct != null ? `<div class="meter" style="margin:5px 0 0"><i style="width:${pct}%"></i></div>` : ''}</div>
+      <span class="rn-open-btn"><span class="o">✏️ 書く</span><span class="c">閉じる</span></span></summary>
+    <div class="read-now">
+    <button type="button" class="btn ghost sm" data-book="${b.id}">📘 本の情報・読了にする</button>
     <label class="field" style="margin-top:8px"><span class="row" style="justify-content:space-between">読んだところ・感想 <span>${isEn ? voiceBtn('rn-' + b.id, 'en-US') + ' ' : ''}${voiceBtn('rn-' + b.id)}</span></span>
       <textarea id="rn-${b.id}" rows="4" style="min-height:110px;line-height:1.7" placeholder="🎤 話す を押して、読んだところや感じたことをそのまま話してください"></textarea></label>
     <div class="row rn-when" style="gap:8px">
@@ -2217,9 +2224,11 @@ function readNowHTML(b) {
       <button class="btn grow" data-rnsave="${b.id}">残す</button>
     </div>
     ${logs.length ? `<div class="rn-list">${logs.slice(0, 3).map((r) => `<div class="rn-item"><span class="muted small">${rnHead(r)}</span>${rnTagsHTML(r)}<div>${esc(r.note).replace(/\n/g, '<br>')}</div></div>`).join('')}${logs.length > 3 ? `<button class="btn ghost sm" data-rnall="${b.id}">これまでのメモをすべて見る（${logs.length}件）</button>` : ''}</div>` : ''}
-  </div>`;
+  </div></details>`;
 }
 function bindReadNow(v) {
+  $$('.rn-book', v).forEach((d) => d.addEventListener('toggle', () => (d.open ? rnOpen.add(d.dataset.rnid) : rnOpen.delete(d.dataset.rnid))));
+  $('.read-fold', v)?.addEventListener('toggle', (e) => (readFoldOpen = e.target.open));
   $$('[data-rnsave]', v).forEach((el) => (el.onclick = () => {
     const id = el.dataset.rnsave;
     const b = bookOf(id);
@@ -2275,14 +2284,15 @@ function renderRead(v) {
   const doneList = S.books.filter((b) => b.status === 'done').sort((a, b) => ((a.doneDate || '') < (b.doneDate || '') ? 1 : -1));
   const nowBooks = S.books.filter((b) => b.status === 'reading').sort((a, b) => (bookPlace(a) === 'home' ? -1 : 0) - (bookPlace(b) === 'home' ? -1 : 0));
   v.innerHTML = `
-    ${nowBooks.map(readNowHTML).join('')}
-    ${nowBooks.length ? '' : '<div class="card"><p class="muted" style="margin:0">今読んでいる本がありません。下の「＋ 本を追加」で本を入れて「読んでいる」にすると、ここに出て、読んだところを声でメモできます。</p></div>'}
-    ${readStatsHTML()}
-    ${S.books.length ? bookGenreHTML() : ''}
+    ${nowBooks.length ? `<div class="card rn-card"><h2>📖 今読んでいる本 <span class="small">${nowBooks.length}冊</span></h2>
+      <p class="muted small" style="margin:-4px 0 4px">題名を押すと、メモを書く欄とこれまでのメモがひらきます。</p>
+      ${nowBooks.map(readNowHTML).join('')}</div>` : '<div class="card"><p class="muted" style="margin:0">今読んでいる本がありません。下の「＋ 本を追加」で本を入れて「読んでいる」にすると、ここに出て、読んだところを声でメモできます。</p></div>'}
+    <details class="read-fold"${readFoldOpen ? ' open' : ''}><summary class="card fold-h"><b>📊 読書の記録・ジャンルのグラフ</b><span class="small muted"><span class="o">ひらく ▼</span><span class="c">閉じる ▲</span></span></summary>
+      ${readStatsHTML()}
+      ${S.books.length ? bookGenreHTML() : ''}
+    </details>
     ${readGoals().map(goalCardHTML).join('')}
-    <div class="card"><h2>読んでいる <button class="btn sub sm" data-addbook>＋ 本を追加（表紙の写真も）</button></h2>
-      ${group('reading').map(bookRow).join('') || '<p class="muted">なし</p>'}
-      <p class="muted" style="margin:8px 0 0">読んだら「読んだ」を押して、時間とページとひとことを残しましょう。</p></div>
+    <button class="btn sub wide" data-addbook style="margin-bottom:12px">＋ 本を追加（表紙の写真も）</button>
     <div class="card"><h2>🏥 クリニックで読む本（教養） <span class="muted">読了${clinicDone.length}冊</span></h2>
       <p class="muted" style="margin:0 0 6px">AI・テクノロジーなど、自分の興味で読む本。写真から何冊でもまとめて登録できます。</p>
       ${clinicBooks.map(bookRow).join('') || '<p class="muted">まだありません</p>'}
