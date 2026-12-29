@@ -404,3 +404,13 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .tap-sub { grid-column: 1 / -1; text-align: right; color: #2f6f57; min-height: 0; }
 .tap-time { padding: 8px 0; border-bottom: 1px solid #eee; }
 .tap-time .chips { margin-top: 6px; }
+.step-row { border-top: 1px solid #eee; padding: 10px 0; }
+.step-row.done .st-no { background: #2f8f5e; color: #fff; }
+.st-no { width: 26px; height: 26px; border-radius: 50%; background: #e6efe9; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex: none; }
+.st-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; }
+.st-line .st-l { width: 3.2em; font-size: 13px; color: #555; }
+.st-line input { width: 4.2em; text-align: center; padding: 6px 2px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.st-line .chips { gap: 4px; }
+.st-line .chip { padding: 4px 8px; font-size: 12px; }
+.st-off { color: #b5602f; font-weight: 700; }
+.st-why { margin-top: 6px; }

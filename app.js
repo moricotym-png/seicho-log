@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 108; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 109; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -7674,7 +7674,8 @@ function bigCalc(c) {
   const cost = lab + mat + (Number(c.otherCost) || 0);
   const profit = revenue - cost;
   const designH = (Number(c.designHours) || 0) + linkedLabMin(c) / 60;
-  const hours = (Number(c.chairHours) || 0) + designH;
+  const chairH = c.chairHours !== '' && c.chairHours != null ? Number(c.chairHours) || 0 : stepSum(c, 'act') / 60;
+  const hours = chairH + designH;
   const timeCost = hourCost() && hours ? (hours * hourCost()) / 10000 : 0;
   const visits = c.visitDates?.length || Number(c.visits) || 0;
   const months = monthsBetween(c.start, c.end || (c.status === 'done' ? '' : c.start && today()));
@@ -7733,6 +7734,7 @@ function bigCasesHTML() {
     ${implantStatsHTML()}
     ${regenStatsHTML()}
     ${phaseStatsHTML()}
+    ${stepStatsHTML()}
     <button class="btn sub wide" id="big-add" style="margin-top:8px">＋ 大型症例を追加</button>
     <button class="btn ghost wide" id="big-matset" style="margin-top:8px">⚙ 材料・技工の単価と時間の費用を設定</button>
     <button class="btn ghost wide" id="plan-base" style="margin-top:8px">治療計画のベースを見る・書き足す</button>
@@ -7877,6 +7879,7 @@ function openBigCase(id) {
       ${costCardHTML(c, 'labItems')}
       <div class="card"><h2>かかった時間</h2>
         ${timeTapHTML(c, 'chairHours', 'チェアタイム')}
+        ${stepSum(c, 'act') ? `<p class="muted small" style="margin:2px 0 0">空欄なら工程表の「実際」の合計（${minutesLabel(stepSum(c, 'act'))}）で計算します。</p>` : ''}
         ${timeTapHTML(c, 'designHours', 'デジタルのデザイン・院内作業')}
         ${labLinkHTML(c)}
       </div>
@@ -7893,6 +7896,7 @@ function openBigCase(id) {
         </div>
         ${!c.visitDates.length ? `<div class="row" style="margin-top:6px">${num('visits', 'まとめて入れる場合の回数', '回')}</div>` : ''}
       </div>
+      ${stepsHTML(c)}
       ${hasKind(c, '全顎矯正') || (c.moves || []).length ? movesHTML(c) : ''}
       ${hasKind(c, 'インプラント') || (c.implants || []).length ? implantsHTML(c) : ''}
       ${hasKind(c, '歯周組織再生療法') || (c.regen || []).length ? regenHTML(c) : ''}
@@ -7911,6 +7915,7 @@ function openBigCase(id) {
       c.mark = $('#bg-mark', sheet).value.trim();
       $$('[data-bg]', sheet).forEach((i) => (c[i.dataset.bg] = i.value === '' ? '' : Number(i.value)));
       $$('[data-bgd]', sheet).forEach((i) => (c[i.dataset.bgd] = i.value));
+      syncSteps(c, sheet);
       syncItems(c, sheet, 'mats');
       syncItems(c, sheet, 'labItems');
       c.review = $('#bg-rev', sheet).value;
@@ -8051,6 +8056,7 @@ function openBigCase(id) {
       });
     };
     $$('[data-fm]', sheet).forEach((el) => (el.oninput = refreshPh));
+    bindSteps(c, sheet, sync, redraw, recalc);
     $('#ph-add', sheet)?.addEventListener('click', () => {
       sync();
       c.phases.push({ name: '' });
@@ -9427,4 +9433,123 @@ function openLabLink(c, after) {
     closeSheet();
     after();
   };
+}
+
+
+/* ---------- 大型症例：治療の工程表（順番・チェアタイムの見通しと実際・ずれた原因） ---------- */
+const STEP_TPL = {
+  インプラント: ['検査・診断', 'CT・シミュレーション', '埋入手術', '二次手術', '型取り（スキャン）', '上部構造のセット', 'メインテナンス'],
+  全顎矯正: ['精密検査', '診断・説明', '装置の装着', '調整', '装置の撤去', '保定装置'],
+  フルマウス: ['歯周基本治療', '根管治療', '外科', 'プロビジョナル', '型取り（スキャン）', '最終補綴のセット'],
+  歯周組織再生療法: ['歯周基本治療', '再評価', '再生療法', '再評価・メインテナンス'],
+  その他: ['検査・診断', '処置', 'セット・仕上げ'],
+};
+const STEP_CAUSES = ['処置が想定より難しかった', '麻酔・止血に時間', '技工物の調整・不適合', '機械・器具のトラブル', '説明・相談が長引いた', '患者さんの遅刻・体調', '計画の変更・追加', '準備不足', '想定より早く終わった', 'その他'];
+const stepSum = (c, k) => (c.steps || []).reduce((a, m) => a + (Number(m[k]) || 0), 0);
+// 見通しと実際の差が15分以上、または2割以上なら「ずれ」
+const stepOff = (m) => Number(m.plan) && Number(m.act) && (Math.abs(m.act - m.plan) >= 15 || Math.abs(m.act - m.plan) / m.plan >= 0.2);
+function stepsHTML(c) {
+  const list = c.steps || [];
+  const tp = Number(stepSum(c, 'plan'));
+  const ta = Number(stepSum(c, 'act'));
+  const doneN = list.filter((m) => m.done).length;
+  const chips = (i, k) => [[15, '＋15分'], [30, '＋30分'], [60, '＋1時間'], [-15, '−15分']].map(([d, l]) => `<button type="button" class="chip" data-stp="${i}-${k}" data-d="${d}">${l}</button>`).join('');
+  return `<div class="card"><h2>🗂 治療の工程表 <span class="small">${list.length ? `${doneN}/${list.length}` : ''}</span></h2>
+    ${list.length ? `<div class="stats st-sum"><div class="stat"><div class="v">${minutesLabel(tp) || '-'}</div><div class="l">見通しの合計</div></div><div class="stat"><div class="v">${minutesLabel(ta) || '-'}</div><div class="l">実際の合計</div></div><div class="stat"><div class="v">${tp && ta ? (ta - tp >= 0 ? '＋' : '−') + minutesLabel(Math.abs(ta - tp)) : '-'}</div><div class="l">差（実際−見通し）</div></div></div>` : `<p class="muted small">治療する順番に工程を並べ、1回ごとのチェアタイムの見通しを入れておきます。終わったら実際の時間を入れると、ずれと原因があとで見返せます。</p>
+      <div class="chips">${Object.keys(STEP_TPL).map((k) => `<button type="button" class="chip" data-sttpl="${k}">${k}のひな形</button>`).join('')}</div>`}
+    ${list
+      .map((m, i) => {
+        const off = stepOff(m);
+        return `<div class="step-row${m.done ? ' done' : ''}">
+        <div class="row" style="gap:6px;align-items:center"><span class="st-no">${i + 1}</span><input type="text" class="grow" data-st="${i}-name" value="${esc(m.name || '')}" placeholder="工程の名前">
+          <button type="button" class="btn ghost sm" data-stmv="${i}" data-d="-1" ${i ? '' : 'disabled'}>↑</button><button type="button" class="btn ghost sm" data-stmv="${i}" data-d="1" ${i < list.length - 1 ? '' : 'disabled'}>↓</button><button type="button" class="btn ghost sm" data-stdel="${i}">✕</button></div>
+        <div class="st-line"><span class="st-l">見通し</span><input type="number" inputmode="numeric" data-st="${i}-plan" value="${esc(m.plan ?? '')}" placeholder="0"><span class="small">分</span><span class="chips">${chips(i, 'plan')}</span></div>
+        <div class="st-line"><span class="st-l">実際</span><input type="number" inputmode="numeric" data-st="${i}-act" value="${esc(m.act ?? '')}" placeholder="0"><span class="small">分</span><span class="chips">${chips(i, 'act')}</span></div>
+        <div class="row small" style="gap:8px;align-items:center;margin-top:4px"><label>日付 <input type="date" data-st="${i}-date" value="${esc(m.date || '')}"></label><label class="row" style="gap:4px"><input type="checkbox" data-st="${i}-done"${m.done ? ' checked' : ''}> 終わった</label>
+          <span data-sthint="${i}" class="${off ? 'st-off' : 'muted'}">${stepHint(m)}</span></div>
+        <details class="st-why"${off || (m.causes || []).length || m.why ? ' open' : ''}><summary class="small">見通しとずれた原因${(m.causes || []).length ? `（${m.causes.length}）` : ''}</summary>
+          ${multiHTML('stc' + i, STEP_CAUSES, m.causes || [])}
+          <input type="text" data-st="${i}-why" value="${esc(m.why || '')}" placeholder="メモ（次の見通しに生かすこと）" style="margin-top:6px"></details>
+      </div>`;
+      })
+      .join('')}
+    <button type="button" class="btn sub sm" id="st-add" style="margin-top:8px">＋ 工程を足す</button>
+  </div>`;
+}
+function stepHint(m) {
+  if (!Number(m.plan) || !Number(m.act)) return '';
+  const d = m.act - m.plan;
+  if (!d) return '見通しどおり';
+  return `${d > 0 ? '＋' : '−'}${Math.abs(d)}分（${Math.round((m.act / m.plan) * 100)}%）`;
+}
+function syncSteps(c, sheet) {
+  (c.steps || []).forEach((m, i) => {
+    const g = (k) => $(`[data-st="${i}-${k}"]`, sheet);
+    if (!g('name')) return;
+    m.name = g('name').value.trim();
+    for (const k of ['plan', 'act']) m[k] = g(k).value === '' ? '' : Number(g(k).value);
+    m.date = g('date').value;
+    m.done = g('done').checked;
+    m.why = g('why').value.trim();
+    m.causes = readMulti(sheet, 'stc' + i);
+  });
+}
+function bindSteps(c, sheet, sync, redraw, recalc) {
+  $$('[data-sttpl]', sheet).forEach((b) => (b.onclick = () => (sync(), (c.steps = STEP_TPL[b.dataset.sttpl].map((name) => ({ name, plan: '', act: '' }))), redraw())));
+  $('#st-add', sheet).onclick = () => (sync(), (c.steps = [...(c.steps || []), { name: '', plan: '', act: '' }]), redraw());
+  $$('[data-stdel]', sheet).forEach((b) => (b.onclick = () => (sync(), c.steps.splice(Number(b.dataset.stdel), 1), redraw())));
+  $$('[data-stmv]', sheet).forEach((b) => (b.onclick = () => {
+    sync();
+    const i = Number(b.dataset.stmv);
+    const j = i + Number(b.dataset.d);
+    [c.steps[i], c.steps[j]] = [c.steps[j], c.steps[i]];
+    redraw();
+  }));
+  const refresh = () => {
+    recalc();
+    (c.steps || []).forEach((m, i) => {
+      const h = $(`[data-sthint="${i}"]`, sheet);
+      if (h) (h.textContent = stepHint(m)), (h.className = stepOff(m) ? 'st-off' : 'muted');
+    });
+    const tp = stepSum(c, 'plan');
+    const ta = stepSum(c, 'act');
+    const v = $$('.st-sum .v', sheet);
+    if (v.length === 3) {
+      v[0].textContent = minutesLabel(tp) || '-';
+      v[1].textContent = minutesLabel(ta) || '-';
+      v[2].textContent = tp && ta ? (ta - tp >= 0 ? '＋' : '−') + minutesLabel(Math.abs(ta - tp)) : '-';
+    }
+  };
+  $$('[data-st]', sheet).forEach((el) => (el.oninput = el.onchange = refresh));
+  $$('[data-stp]', sheet).forEach((b) => (b.onclick = () => {
+    const inp = $(`[data-st="${b.dataset.stp}"]`, sheet);
+    inp.value = Math.max(0, (Number(inp.value) || 0) + Number(b.dataset.d)) || '';
+    if (b.dataset.stp.endsWith('-act')) {
+      const i = b.dataset.stp.split('-')[0];
+      const d = $(`[data-st="${i}-date"]`, sheet);
+      if (d && !d.value) d.value = today();
+      const dn = $(`[data-st="${i}-done"]`, sheet);
+      if (dn) dn.checked = true;
+    }
+    refresh();
+  }));
+}
+// 工程ごとの見通し比（ほかの症例もふくめて）。次の見通しの目安にする
+function stepStatsHTML() {
+  const by = {};
+  const cnt = {};
+  for (const c of S.bigcases)
+    for (const m of c.steps || []) {
+      for (const k of m.causes || []) cnt[k] = (cnt[k] || 0) + 1;
+      if (!Number(m.plan) || !Number(m.act) || !m.name) continue;
+      const x = (by[m.name] ||= { n: 0, p: 0, a: 0 });
+      x.n++;
+      x.p += m.plan;
+      x.a += m.act;
+    }
+  const rows = Object.entries(by).sort((a, b) => b[1].n - a[1].n);
+  if (!rows.length && !Object.keys(cnt).length) return '';
+  return `<h3 style="margin-top:14px">🗂 工程ごとのチェアタイム（見通しと実際）</h3>
+    ${rows.length ? `<div class="yr-scroll"><table class="biz-t"><tr><th>工程</th><th>件数</th><th>見通し平均</th><th>実際平均</th><th>実際÷見通し</th></tr>${rows.map(([k, x]) => `<tr><td>${esc(k)}</td><td>${x.n}</td><td>${Math.round(x.p / x.n)}分</td><td>${Math.round(x.a / x.n)}分</td><td>${Math.round((x.a / x.p) * 100)}%</td></tr>`).join('')}</table></div><p class="muted small" style="margin:4px 0 0">100%より大きい工程は、次から見通しを長めにとると外れにくくなります。</p>` : ''}
+    ${Object.keys(cnt).length ? `<p class="small" style="margin-top:6px"><b>ずれた原因：</b>${Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}回`).join('、')}</p>` : ''}`;
 }
