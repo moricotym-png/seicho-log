@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 106; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 107; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -7690,7 +7690,7 @@ function bigCasesHTML() {
     ${list
       .map((c) => {
         const x = bigCalc(c);
-        return `<div class="list-item" data-big="${c.id}"><div class="row" style="justify-content:space-between"><b>${esc(kindLabel(c))}${c.mark ? ` <span class="muted">${esc(c.mark)}</span>` : ''}</b>
+        return `<div class="list-item" data-big="${c.id}"><div class="row" style="justify-content:space-between"><b>${c.src ? '📄 ' : ''}${esc(kindLabel(c))}${c.mark ? ` <span class="muted">${esc(c.mark)}</span>` : ''}${c.check ? ' <span class="small" style="color:#b5602f">⚠確認</span>' : ''}</b>
           <span class="small">${(c.photos || []).length ? `📷${c.photos.length} ` : ''}${esc(BIG_STATUS.find((s) => s[0] === c.status)?.[1] || '')}</span></div>
           <div class="meta">契約${man1(Number(c.contract) || 0)}${x.rate != null && x.cost ? ` ・ 利益${man1(x.profit)}（${Math.round(x.rate * 100)}%）` : ''}${x.visits ? ` ・ ${x.visits}回` : ''}${x.months != null ? ` ・ ${x.months}か月` : ''}</div>
           ${x.visitDiff != null || x.monthDiff != null ? `<div class="meta">見通しとの差：${x.visitDiff != null ? `回数${sign(x.visitDiff)}` : ''}${x.monthDiff != null ? ` 期間${sign(x.monthDiff)}か月` : ''}</div>` : ''}</div>`;
@@ -7830,6 +7830,7 @@ function openBigCase(id) {
       </div>
       <h3>種類（いくつでも選べます）</h3>${multiHTML('bgkind', BIG_KINDS, bigKinds(c))}
       <h3>状態</h3>${choicesHTML('bgst', BIG_STATUS, c.status)}
+      ${c.src ? `<div class="card" style="background:#eef6f1"><h2>📄 説明資料から</h2><p class="small"><b>${esc(c.srcTitle || '')}</b></p>${c.plan ? `<p class="small">${esc(c.plan).replace(/\n/g, '<br>')}</p>` : ''}${c.check ? `<p class="small" style="color:#b5602f">⚠ ${esc(c.check)}</p>` : ''}</div>` : ''}
       <label class="field"><span>目印（名前は入れない）</span><input type="text" id="bg-mark" value="${esc(c.mark)}" placeholder="例：カルテ下2けた 36"></label>
       <div class="card"><h2>金額</h2>
         <div class="row">${num('offer', '提示金額', '万円')}${num('contract', '契約金額', '万円')}</div>
@@ -8121,6 +8122,7 @@ function openBigCase(id) {
       const i = S.bigcases.findIndex((y) => y.id === c.id);
       if (i >= 0) S.bigcases[i] = c;
       else S.bigcases.push(c);
+      delete c.check; // 保存したら「⚠確認」は消す（資料から入れた分）
       save('bigcases');
       closeSheet();
       toast('保存しました');
@@ -9196,7 +9198,21 @@ function importReport(text) {
     n++;
   }
   if (n) msg.push(`課題のチェック${n}件`);
-  return msg.join('・');
+  // 説明資料から作った大型症例（src＝資料のドライブID）。同じ資料は二重に入れず、空いている欄だけ埋める
+  let nb = 0;
+  for (const b of d.bigcases || []) {
+    if (!b.src) continue;
+    const kinds = (b.kinds || []).filter((k) => BIG_KINDS.includes(k));
+    const old = S.bigcases.find((c) => c.src === b.src);
+    if (old) {
+      for (const k of ['mark', 'contractOn', 'offer', 'contract', 'planMonths', 'planVisits', 'plan', 'srcTitle']) if ((old[k] === '' || old[k] == null) && b[k] != null) old[k] = b[k];
+      continue;
+    }
+    S.bigcases.push({ id: uid(), created: Date.now(), kind: kinds[0] || 'その他', kinds: kinds.length ? kinds : ['その他'], status: 'contract', mark: b.mark || '', contractOn: b.contractOn || '', visitDates: [], offer: b.offer ?? '', contract: b.contract ?? b.offer ?? '', planMonths: b.planMonths ?? '', planVisits: b.planVisits ?? '', src: b.src, srcTitle: b.srcTitle || '', plan: b.plan || '', check: b.check || '' });
+    nb++;
+  }
+  if (nb) msg.push(`大型症例${nb}件`);
+  return msg.join('・') || '新しいものはありませんでした（取り込み済み）';
 }
 function openReportImport() {
   const sheet = openSheet('📥 レポートを取り込む', `<p class="small">Claudeが作った「成長ログ_…」のファイルを読み込みます。</p>
@@ -9210,6 +9226,7 @@ function openReportImport() {
       const m = importReport(text);
       await save('reports');
       await save('goals');
+      await save('bigcases');
       closeSheet();
       toast(`取り込みました：${m}`, 3500);
       render();
