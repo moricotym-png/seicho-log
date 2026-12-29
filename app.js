@@ -1,11 +1,11 @@
 'use strict';
-const APP_VERSION = 105; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 106; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
 /* ---------- 保存（IndexedDB） ---------- */
 const DB_NAME = 'seicho-log';
-const KEYS = ['days', 'drinks', 'workouts', 'cardio', 'body', 'books', 'readLogs', 'engLogs', 'words', 'readQs', 'consults', 'treatments', 'labs', 'labTypes', 'cases', 'notes', 'noteCats', 'chores', 'papers', 'blog', 'biz', 'bigcases', 'labOrders', 'tools', 'secret', 'settings'];
+const KEYS = ['days', 'drinks', 'workouts', 'cardio', 'body', 'books', 'readLogs', 'engLogs', 'words', 'readQs', 'consults', 'treatments', 'labs', 'labTypes', 'cases', 'notes', 'noteCats', 'chores', 'papers', 'blog', 'biz', 'bigcases', 'labOrders', 'tools', 'reports', 'goals', 'secret', 'settings'];
 let db;
 const S = {};
 
@@ -43,6 +43,8 @@ function save(key) {
 
 const DEFAULTS = {
   tools: [],
+  reports: [],
+  goals: [],
   days: {},
   drinks: [],
   workouts: [],
@@ -427,6 +429,7 @@ function renderToday(v) {
         <p class="small">忘れかけたころに見返すと、長く覚えていられます（1日→3日→1週→2週→1か月…と間をあけていきます）。臨床で使えたかも残せます。</p>
         <button class="btn" data-figreview>おさらいする</button></div>`);
     }
+    notices.push(...monthNoticeHTML());
     const last = S.settings.lastBackup || S.settings.firstUse;
     const hasData = Object.keys(S.days).length > 0 || S.drinks.length > 0 || S.workouts.length > 0 || S.consults.length > 0 || S.labs.length > 0;
     if (hasData && (!last || (Date.now() - new Date(last).getTime()) / 864e5 >= 7)) {
@@ -543,6 +546,8 @@ function renderToday(v) {
   );
   $$('[data-morning]', v).forEach((b) => b.addEventListener('click', () => openMorningCheck(b.dataset.morning)));
   $('[data-backup]', v)?.addEventListener('click', doBackup);
+  $$('[data-backup2]', v).forEach((b) => b.addEventListener('click', doBackup));
+  $('[data-rpimport]', v)?.addEventListener('click', openReportImport);
   $('[data-figreview]', v)?.addEventListener('click', openFigReview);
   $('[data-install]', v)?.addEventListener('click', doInstall);
   bindRunningCard(v);
@@ -3066,6 +3071,7 @@ function renderReview(v) {
   const urges = days.reduce((a, d) => a + (S.days[d]?.urges || 0), 0);
 
   v.innerHTML = `
+    ${goalsHTML()}
     ${climbHTML()}
     ${habitsHTML()}
     <div class="nav">
@@ -3117,6 +3123,7 @@ function renderReview(v) {
     ${weekWorkHTML(ws, we)}
     ${sleepCardHTML()}
     ${afterDrinkHTML()}`;
+  bindGoals(v);
   $$('[data-hbm]', v).forEach((b) => (b.onclick = () => {
     habitMonth = b.dataset.hbm;
     render();
@@ -9056,3 +9063,179 @@ window.addEventListener('unhandledrejection', (e) => showError('処理', e.reaso
   }
   render();
 })();
+
+
+/* ========== 年のまとめ・課題・月末フィードバック ========== */
+// Claude が作った「取り込み用ファイル」（JSON。ドライブの 成長ログ_フィードバック_YYYY-MM.txt など）を読み込む。
+// 形：{ "app":"seicho-log-report", "report":{kind,period,title,summary,sections:[{h,body}]}, "goals":[...], "goalChecks":{id:{mark,comment}} }
+const GOAL_MARK = { good: ['🟢', 'できた'], ok: ['🟡', 'もう少し'], bad: ['🔴', 'できていない'] };
+let goalYearView = null;
+const ym = (d = today()) => d.slice(0, 7);
+function prevYm(m = ym()) {
+  const [y, mo] = m.split('-').map(Number);
+  return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+}
+function ymLabel(m) {
+  const [y, mo] = m.split('-').map(Number);
+  return `${y}年${mo}月`;
+}
+function goalYears() {
+  return [...new Set(S.goals.map((g) => g.year))].sort();
+}
+function goalsHTML() {
+  const ys = goalYears();
+  const year = goalYearView || (ys.includes(Number(today().slice(0, 4))) ? Number(today().slice(0, 4)) : ys[ys.length - 1]);
+  const gs = S.goals.filter((g) => g.year === year);
+  const reps = [...S.reports].sort((a, b) => (b.period || '').localeCompare(a.period || '') || b.created - a.created);
+  const lastM = reps.find((r) => r.kind === 'month');
+  const areas = [...new Set(gs.map((g) => g.area || 'その他'))];
+  const markOf = (g) => {
+    const ks = Object.keys(g.checks || {}).sort();
+    const k = ks[ks.length - 1];
+    return k ? { k, ...g.checks[k] } : null;
+  };
+  return `<div class="card goal-card">
+    <h2>🧭 ${year ? `${year}年の課題` : '年の課題'} ${ys.length > 1 ? `<span class="small">${ys.map((y) => `<button class="chip${y === year ? ' on' : ''}" data-gyear="${y}">${y}</button>`).join('')}</span>` : ''}</h2>
+    ${
+      gs.length
+        ? areas
+            .map(
+              (a) => `<div class="goal-area">${esc(a)}</div>${gs
+                .filter((g) => (g.area || 'その他') === a)
+                .map((g) => {
+                  const m = markOf(g);
+                  return `<button class="goal-row" data-goal="${g.id}"><span class="gm">${m ? GOAL_MARK[m.mark]?.[0] || '⚪' : '⚪'}</span><span class="grow"><b>${esc(g.title)}</b>${g.target ? `<span class="small">目標：${esc(g.target)}</span>` : ''}${m?.comment ? `<span class="small gc">${ymLabel(m.k)}：${esc(m.comment)}</span>` : ''}</span><span class="small">›</span></button>`;
+                })
+                .join('')}`
+            )
+            .join('')
+        : '<p class="muted">まだありません。Claudeが作った「取り込み用ファイル」を下のボタンから読み込むと、ここに課題が並びます。</p>'
+    }
+    ${lastM ? `<p class="small" style="margin:10px 0 0">最新の月末フィードバック：<a href="#" data-report="${lastM.id}">${esc(lastM.title)}</a></p>` : ''}
+    <h3 style="margin-top:14px">📘 レポート</h3>
+    ${reps.length ? reps.map((r) => `<button class="rp-row" data-report="${r.id}"><span>${r.kind === 'year' ? '📘' : '📝'}</span><span class="grow"><b>${esc(r.title)}</b>${r.summary ? `<span class="small">${esc(r.summary).slice(0, 60)}${r.summary.length > 60 ? '…' : ''}</span>` : ''}</span><span class="small">›</span></button>`).join('') : '<p class="muted">まだありません</p>'}
+    <button class="btn sub wide" data-rpimport style="margin-top:10px">📥 レポート・フィードバックを取り込む</button>
+  </div>`;
+}
+function bindGoals(v) {
+  $$('[data-gyear]', v).forEach((b) => (b.onclick = () => ((goalYearView = Number(b.dataset.gyear)), render())));
+  $$('[data-goal]', v).forEach((b) => (b.onclick = () => openGoal(b.dataset.goal)));
+  $$('[data-report]', v).forEach((b) => (b.onclick = (e) => (e.preventDefault(), openReport(b.dataset.report))));
+  $('[data-rpimport]', v)?.addEventListener('click', openReportImport);
+}
+function textHTML(t) {
+  return esc(t || '')
+    .split('\n')
+    .map((l) => (l.trim() === '' ? '<div class="sp"></div>' : `<p>${l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`))
+    .join('');
+}
+function openReport(id) {
+  const r = S.reports.find((x) => x.id === id);
+  if (!r) return;
+  const sheet = openSheet(esc(r.title), `<div class="rp-body">
+    ${r.summary ? `<div class="rp-sum">${textHTML(r.summary)}</div>` : ''}
+    ${(r.sections || []).map((x) => `<details class="rp-sec" open><summary>${esc(x.h)}</summary>${textHTML(x.body)}</details>`).join('')}
+    <p class="muted small">取り込んだ日：${jpDate(ymd(new Date(r.created)))}</p>
+    <button class="btn ghost sm" id="rp-del">このレポートを消す</button></div>`);
+  $('#rp-del', sheet).onclick = async () => {
+    if (!confirm('このレポートを消しますか？（課題は残ります）')) return;
+    S.reports = S.reports.filter((x) => x.id !== id);
+    await save('reports');
+    closeSheet();
+    render();
+  };
+}
+function openGoal(id) {
+  const g = S.goals.find((x) => x.id === id);
+  if (!g) return;
+  const m = ym();
+  const ks = Object.keys(g.checks || {}).sort().reverse();
+  const sheet = openSheet('🧭 課題', `<h3 style="margin-top:0">${esc(g.title)}</h3>
+    ${g.why ? `<p class="small"><b>なぜ：</b>${esc(g.why)}</p>` : ''}
+    ${g.measure ? `<p class="small"><b>はかり方：</b>${esc(g.measure)}</p>` : ''}
+    ${g.target ? `<p class="small"><b>目標：</b>${esc(g.target)}</p>` : ''}
+    ${g.action ? `<p class="small"><b>毎月やること：</b>${esc(g.action)}</p>` : ''}
+    <h3>${ymLabel(m)}の自己チェック</h3>
+    <div class="chips">${Object.entries(GOAL_MARK).map(([k, [e, l]]) => `<button class="chip${g.self?.[m] === k ? ' on' : ''}" data-gself="${k}">${e} ${l}</button>`).join('')}</div>
+    <h3>月ごとの記録</h3>
+    ${ks.length ? ks.map((k) => `<p class="small">${GOAL_MARK[g.checks[k].mark]?.[0] || '⚪'} <b>${ymLabel(k)}</b>　${esc(g.checks[k].comment || '')}</p>`).join('') : '<p class="muted">月末フィードバックが届くと、ここにたまります。</p>'}
+    ${Object.keys(g.self || {}).length ? `<p class="small muted">自分のチェック：${Object.keys(g.self).sort().map((k) => `${k.slice(5)}月${GOAL_MARK[g.self[k]]?.[0]}`).join('　')}</p>` : ''}`);
+  $$('[data-gself]', sheet).forEach((b) => (b.onclick = async () => {
+    g.self = g.self || {};
+    g.self[m] = g.self[m] === b.dataset.gself ? undefined : b.dataset.gself;
+    if (!g.self[m]) delete g.self[m];
+    await save('goals');
+    openGoal(id);
+  }));
+}
+function importReport(text) {
+  const i = text.indexOf('{');
+  const j = text.lastIndexOf('}');
+  if (i < 0 || j < i) throw new Error('no json');
+  const d = JSON.parse(text.slice(i, j + 1));
+  if (d.app !== 'seicho-log-report') throw new Error('not report');
+  let msg = [];
+  if (d.report) {
+    const r = { id: uid(), created: Date.now(), kind: d.report.kind || 'month', period: d.report.period || ym(), title: d.report.title || 'レポート', summary: d.report.summary || '', sections: d.report.sections || [] };
+    S.reports = S.reports.filter((x) => !(x.kind === r.kind && x.period === r.period));
+    S.reports.push(r);
+    msg.push(r.title);
+  }
+  for (const ng of d.goals || []) {
+    const g = S.goals.find((x) => x.id === ng.id);
+    if (g) Object.assign(g, { ...ng, checks: { ...(g.checks || {}), ...(ng.checks || {}) }, self: g.self });
+    else S.goals.push({ checks: {}, ...ng });
+  }
+  if (d.goals?.length) msg.push(`課題${d.goals.length}件`);
+  let n = 0;
+  for (const [id, c] of Object.entries(d.goalChecks || {})) {
+    const g = S.goals.find((x) => x.id === id);
+    if (!g) continue;
+    g.checks = g.checks || {};
+    g.checks[c.ym || (d.report?.period ?? prevYm())] = { mark: c.mark, comment: c.comment || '' };
+    n++;
+  }
+  if (n) msg.push(`課題のチェック${n}件`);
+  return msg.join('・');
+}
+function openReportImport() {
+  const sheet = openSheet('📥 レポートを取り込む', `<p class="small">Claudeが作った「成長ログ_…」のファイルを読み込みます。</p>
+    <button class="btn wide" id="rp-file">📂 ファイルを選ぶ（ドライブ）</button>
+    <input type="file" id="rp-input" accept=".txt,.json,text/plain,application/json" hidden>
+    <p class="muted small" style="margin:6px 0 12px">出てきた画面で左上の「≡」→「ドライブ」を押し、ファイルを選びます。</p>
+    <label class="field"><span>または、中身をここに貼り付け</span><textarea id="rp-text" rows="5" placeholder="{ &quot;app&quot;: &quot;seicho-log-report&quot; …"></textarea></label>
+    <button class="btn sub wide" id="rp-paste">貼り付けた中身を取り込む</button>`);
+  const done = async (text) => {
+    try {
+      const m = importReport(text);
+      await save('reports');
+      await save('goals');
+      closeSheet();
+      toast(`取り込みました：${m}`, 3500);
+      render();
+    } catch {
+      toast('読み込めませんでした。Claudeが作ったファイルか確かめてください');
+    }
+  };
+  $('#rp-file', sheet).onclick = () => $('#rp-input', sheet).click();
+  $('#rp-input', sheet).onchange = async (e) => e.target.files[0] && done(await e.target.files[0].text());
+  $('#rp-paste', sheet).onclick = () => done($('#rp-text', sheet).value);
+}
+// 今日の画面：月末はバックアップをうながし、月はじめは先月のフィードバックの取り込みをうながす
+function monthNoticeHTML() {
+  const t = today();
+  const out = [];
+  const last = ymd(new Date(Number(t.slice(0, 4)), Number(t.slice(5, 7)), 0));
+  if (daysBetween(t, last) <= 1 && !(S.settings.lastBackup && ymd(new Date(S.settings.lastBackup)) >= addDays(last, -1))) {
+    out.push(`<div class="card notice"><h2>📝 月末です：バックアップをお願いします</h2>
+      <p class="small">今日か明日のうちにバックアップ（ドライブに保存）しておくと、1日の朝にClaudeが今月のフィードバックを作ってドライブに置きます。</p>
+      <button class="btn" data-backup2>保存する</button></div>`);
+  }
+  const pm = prevYm(ym(t));
+  if (Number(t.slice(8)) <= 10 && S.goals.length && !S.reports.some((r) => r.kind === 'month' && r.period === pm)) {
+    out.push(`<div class="card good"><h2>📝 ${ymLabel(pm)}のフィードバックが届いています</h2>
+      <p class="small">ドライブの「成長ログ_フィードバック_${pm}.txt」を取り込むと、課題の ${'🟢🟡🔴'} とコメントが「ふりかえり」に出ます。</p>
+      <button class="btn" data-rpimport>取り込む</button></div>`);
+  }
+  return out;
+}
