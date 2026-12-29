@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 109; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 110; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -7660,15 +7660,27 @@ const LABP_DEFAULT = [
   { id: 'tek', name: 'プロビジョナル（仮歯）', unit: '本', price: '' },
 ];
 const matMaster = () => (S.settings.matPrices ||= structuredClone(MAT_DEFAULT));
+const INSP_DEFAULT = [
+  { id: 'srp', name: '全顎SRP算定 → 再評価まで', unit: '回', price: '' },
+  { id: 'opf', name: '歯周外科処置 → 再評価まで', unit: '回', price: '' },
+  { id: 'regen', name: '歯周外科（再生療法を含む） → 再評価まで', unit: '回', price: '' },
+];
 const labMaster = () => (S.settings.labPrices ||= structuredClone(LABP_DEFAULT));
-const COST_KINDS = { mats: { title: '材料', master: matMaster, key: 'matPrices' }, labItems: { title: '技工（外注）', master: labMaster, key: 'labPrices' } };
+const insMaster = () => (S.settings.insPrices ||= structuredClone(INSP_DEFAULT));
+const COST_KINDS = {
+  insItems: { title: '保険点数の見通し', master: insMaster, key: 'insPrices', unit: '点' },
+  mats: { title: '材料', master: matMaster, key: 'matPrices', unit: '円' },
+  labItems: { title: '技工（外注）', master: labMaster, key: 'labPrices', unit: '円' },
+};
 const hourCost = () => Number(S.settings.hourCost) || 0;
 const itemsYen = (arr) => (arr || []).reduce((a, m) => a + (Number(m.qty) || 0) * (Number(m.price) || 0), 0);
 const matYen = (c) => itemsYen(c.mats);
 const linkedLabs = (c) => S.labs.filter((j) => (c.labIds || []).includes(j.id));
 const linkedLabMin = (c) => linkedLabs(c).reduce((a, j) => a + labMinutes(j), 0);
 function bigCalc(c) {
-  const revenue = (Number(c.contract) || 0) + ((Number(c.insPoints) || 0) * 10) / 10000;
+  const insPlan = itemsYen(c.insItems);
+  const insAct = c.insPoints !== '' && c.insPoints != null ? Number(c.insPoints) || 0 : null;
+  const revenue = (Number(c.contract) || 0) + ((insAct ?? insPlan) * 10) / 10000;
   const lab = (c.lab !== '' && c.lab != null ? Number(c.lab) || 0 : loSum(c) / 10000) + itemsYen(c.labItems) / 10000;
   const mat = (Number(c.material) || 0) + matYen(c) / 10000;
   const cost = lab + mat + (Number(c.otherCost) || 0);
@@ -7688,6 +7700,8 @@ function bigCalc(c) {
     visits,
     months,
     perHour: hours ? profit / hours : null,
+    insPlan,
+    insAct,
     mat,
     designH,
     hours,
@@ -7736,7 +7750,7 @@ function bigCasesHTML() {
     ${phaseStatsHTML()}
     ${stepStatsHTML()}
     <button class="btn sub wide" id="big-add" style="margin-top:8px">＋ 大型症例を追加</button>
-    <button class="btn ghost wide" id="big-matset" style="margin-top:8px">⚙ 材料・技工の単価と時間の費用を設定</button>
+    <button class="btn ghost wide" id="big-matset" style="margin-top:8px">⚙ 保険点数・材料・技工の単価と時間の費用を設定</button>
     <button class="btn ghost wide" id="plan-base" style="margin-top:8px">治療計画のベースを見る・書き足す</button>
     ${S.bigcases.some((c) => c.status === 'done') ? '<button class="btn ghost wide" id="big-ask" style="margin-top:8px">完了した症例のふりかえりをClaudeに頼む文章をコピー</button>' : ''}
   </div>`;
@@ -7841,7 +7855,8 @@ function bigCalcHTML(x) {
   return `
         <h2>収支</h2>
         <div class="stats">
-          <div class="stat"><div class="v">${man1(x.revenue)}</div><div class="l">収入（契約＋保険）</div></div>
+          <div class="stat"><div class="v">${man1(x.revenue)}</div><div class="l">収入（契約＋保険${x.insAct == null && x.insPlan ? '・見通し' : ''}）</div></div>
+          ${x.insPlan || x.insAct ? `<div class="stat"><div class="v">${(x.insAct ?? x.insPlan).toLocaleString()}点</div><div class="l">保険 ${x.insAct != null ? `実際${x.insPlan ? `（見通し${x.insPlan.toLocaleString()}点・${x.insAct - x.insPlan >= 0 ? '＋' : '−'}${Math.abs(x.insAct - x.insPlan).toLocaleString()}）` : ''}` : '見通し'}</div></div>` : ''}
           <div class="stat"><div class="v">${man1(x.cost)}</div><div class="l">経費（技工${man1(x.cost - x.mat)}・材料${man1(x.mat)}）</div></div>
           <div class="stat"><div class="v">${man1(x.profit)}</div><div class="l">利益</div></div>
           <div class="stat"><div class="v">${x.rate != null ? Math.round(x.rate * 100) + '%' : '-'}</div><div class="l">利益率</div></div>
@@ -7872,9 +7887,10 @@ function openBigCase(id) {
       <label class="field"><span>目印（名前は入れない）</span><input type="text" id="bg-mark" value="${esc(c.mark)}" placeholder="例：カルテ下2けた 36"></label>
       <div class="card"><h2>金額</h2>
         <div class="row">${num('offer', '提示金額', '万円')}${num('contract', '契約金額', '万円')}</div>
-        <div class="row">${num('insPoints', '算定できた保険点数', '点')}</div>
+        <div class="row">${num('insPoints', '算定できた保険点数（実際）', '点', '空欄なら下の見通しで計算')}</div>
         <div class="row">${num('lab', 'その他の技工料金', '万円', loSum(c) ? `空欄なら${Math.round(loSum(c) / 1000) / 10}` : '下の表にないもの')}${num('otherCost', 'その他の経費', '万円')}</div>
       </div>
+      ${costCardHTML(c, 'insItems')}
       ${costCardHTML(c, 'mats')}
       ${costCardHTML(c, 'labItems')}
       <div class="card"><h2>かかった時間</h2>
@@ -7916,6 +7932,7 @@ function openBigCase(id) {
       $$('[data-bg]', sheet).forEach((i) => (c[i.dataset.bg] = i.value === '' ? '' : Number(i.value)));
       $$('[data-bgd]', sheet).forEach((i) => (c[i.dataset.bgd] = i.value));
       syncSteps(c, sheet);
+      syncItems(c, sheet, 'insItems');
       syncItems(c, sheet, 'mats');
       syncItems(c, sheet, 'labItems');
       c.review = $('#bg-rev', sheet).value;
@@ -8037,6 +8054,13 @@ function openBigCase(id) {
       recalc();
     }));
     $$('[data-costset]', sheet).forEach((b) => (b.onclick = () => (sync(), openMatPrices(() => draw()))));
+    $('[data-insadd]', sheet)?.addEventListener('click', () => {
+      const name = prompt('保険の見通しの名前（例：歯周病安定期治療 → 半年）');
+      if (!name) return;
+      sync();
+      c.insItems = [...(c.insItems || []), { mid: uid(), name: name.trim(), unit: '回', qty: 1, price: '' }];
+      redraw();
+    });
     $('#bg-lablink', sheet).onclick = () => (sync(), openLabLink(c, () => draw()));
     // 移動量の入力：目安の文だけ書き換える（キーボードが閉じないように）
     const refreshMoves = () => {
@@ -9332,17 +9356,18 @@ function costRows(c, kind) {
 function costCardHTML(c, kind) {
   const rows = costRows(c, kind);
   const sub = itemsYen(c[kind]);
-  return `<div class="card"><h2>${COST_KINDS[kind].title} <span class="small" data-ctot="${kind}">${sub ? sub.toLocaleString() + '円' : ''}</span> <button type="button" class="btn ghost sm" data-costset>単価を設定</button></h2>
+  const u = COST_KINDS[kind].unit;
+  return `<div class="card"><h2>${COST_KINDS[kind].title} <span class="small" data-ctot="${kind}">${sub ? sub.toLocaleString() + u : ''}</span> <button type="button" class="btn ghost sm" data-costset>${u === '点' ? '点数を設定' : '単価を設定'}</button></h2>
     ${rows
       .map(
         (r) => `<div class="tap-row">
-        <div class="tap-name"><b>${esc(r.name)}</b><span class="small muted">@<input type="number" inputmode="numeric" data-mp="${r.mid}" value="${esc(r.price)}" placeholder="単価">円</span></div>
+        <div class="tap-name"><b>${esc(r.name)}</b><span class="small muted">${u === '点' ? '1回' : '@'}<input type="number" inputmode="numeric" data-mp="${r.mid}" value="${esc(r.price)}" placeholder="${u === '点' ? '点数' : '単価'}">${u}</span></div>
         <div class="tap-ctl"><button type="button" class="tap-b" data-step="${r.mid}" data-d="-1">−</button><input type="number" inputmode="decimal" data-mq="${r.mid}" value="${esc(r.qty)}" placeholder="0"><button type="button" class="tap-b plus" data-step="${r.mid}" data-d="1">＋</button><span class="small">${esc(r.unit)}</span></div>
-        <div class="small tap-sub" data-msub="${r.mid}">${r.qty && r.price ? (Number(r.qty) * Number(r.price)).toLocaleString() + '円' : ''}</div></div>`
+        <div class="small tap-sub" data-msub="${r.mid}" data-u="${u}">${r.qty && r.price ? (Number(r.qty) * Number(r.price)).toLocaleString() + u : ''}</div></div>`
       )
       .join('')}
     ${kind === 'mats' ? `<label class="field" style="margin-top:8px"><span>その他の材料費（万円）</span><input type="number" inputmode="decimal" data-bg="material" value="${esc(c.material ?? '')}" placeholder="表にないもの"></label>` : ''}
-    <p class="muted small" style="margin:4px 0 0">＋・−を押すか、数を直接入れます。単価はこの症例だけ変えることもできます。</p></div>`;
+    ${kind === 'insItems' ? `<button type="button" class="btn ghost sm" data-insadd style="margin-top:6px">＋ ほかの保険の見通しを足す</button><p class="muted small" style="margin:4px 0 0">ある分に＋を押し、何点くらい取れるかを入れます（だいたいでOK）。よく使う点数は「点数を設定」で決めておくと次から自動で入ります。算定できたら上の「実際」に入れると差が出ます。</p>` : '<p class="muted small" style="margin:4px 0 0">＋・−を押すか、数を直接入れます。単価はこの症例だけ変えることもできます。</p>'}</div>`;
 }
 function timeTapHTML(c, key, label) {
   return `<div class="tap-time"><div class="row" style="justify-content:space-between;align-items:center"><b>${label}</b>
@@ -9359,26 +9384,26 @@ function syncItems(c, sheet, kind) {
     .filter((r) => Number(r.qty) > 0);
 }
 function refreshItemSub(c, sheet) {
-  const all = [...(c.mats || []), ...(c.labItems || [])];
+  const all = [...(c.mats || []), ...(c.labItems || []), ...(c.insItems || [])];
   $$('[data-msub]', sheet).forEach((td) => {
     const m = all.find((x) => x.mid === td.dataset.msub);
-    td.textContent = m && m.price ? (Number(m.qty) * Number(m.price)).toLocaleString() + '円' : '';
+    td.textContent = m && m.price ? (Number(m.qty) * Number(m.price)).toLocaleString() + td.dataset.u : '';
   });
   $$('[data-ctot]', sheet).forEach((el) => {
     const y = itemsYen(c[el.dataset.ctot]);
-    el.textContent = y ? y.toLocaleString() + '円' : '';
+    el.textContent = y ? y.toLocaleString() + COST_KINDS[el.dataset.ctot].unit : '';
   });
 }
 function openMatPrices(after) {
-  const L = { mats: structuredClone(matMaster()), labItems: structuredClone(labMaster()) };
+  const L = { insItems: structuredClone(insMaster()), mats: structuredClone(matMaster()), labItems: structuredClone(labMaster()) };
   const draw = () => {
-    const tbl = (kind) => `<h3>${COST_KINDS[kind].title}の単価</h3>
-      <table class="biz-t mat-t"><tr><th>名前</th><th>単位</th><th>単価（円）</th><th></th></tr>
+    const tbl = (kind) => `<h3>${COST_KINDS[kind].title}${kind === 'insItems' ? '（1回あたりの点数）' : 'の単価'}</h3>
+      <table class="biz-t mat-t"><tr><th>名前</th><th>単位</th><th>${COST_KINDS[kind].unit === '点' ? '点数' : '単価（円）'}</th><th></th></tr>
       ${L[kind].map((m, i) => `<tr><td><input type="text" data-mn="${kind}-${i}" value="${esc(m.name)}" style="width:9em"></td><td><input type="text" data-mu="${kind}-${i}" value="${esc(m.unit)}" style="width:3em"></td><td><input type="number" inputmode="numeric" data-mpr="${kind}-${i}" value="${esc(m.price)}" placeholder="0"></td><td><button type="button" class="btn ghost sm" data-mdel="${kind}-${i}">✕</button></td></tr>`).join('')}
       </table><button type="button" class="btn ghost sm" data-madd="${kind}">＋ 足す</button>`;
     const sheet = openSheet('⚙ 単価・時間の費用', `
       <p class="small">よく使うものの単価（税込・円）を入れておくと、大型症例で＋を押すだけで計算されます。値段が変わったらここを直します（前の症例の金額は変わりません）。</p>
-      ${tbl('mats')}${tbl('labItems')}
+      ${tbl('insItems')}${tbl('mats')}${tbl('labItems')}
       <h3>時間の費用</h3>
       <label class="field"><span>1時間あたりの費用（円）</span><input type="number" inputmode="numeric" id="mp-hour" value="${esc(S.settings.hourCost ?? '')}" placeholder="例：15000"></label>
       <p class="muted small">スタッフの人件費・家賃・機械の費用などを1時間あたりにならした金額。目安は「1年の固定費 ÷ 1年の診療時間」。入れると、チェアタイムとデザインの時間ぶんを引いた利益も出ます。</p>
@@ -9403,6 +9428,7 @@ function openMatPrices(after) {
       read();
       S.settings.matPrices = L.mats;
       S.settings.labPrices = L.labItems;
+      S.settings.insPrices = L.insItems;
       const h = $('#mp-hour', sheet).value;
       S.settings.hourCost = h === '' ? '' : Number(h);
       await save('settings');
