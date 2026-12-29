@@ -390,3 +390,17 @@ select.rpe { width: auto; padding: 6px 8px; font-size: 14px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .goal-card .chip, .chips .chip { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; font: inherit; }
 .goal-card .chip.on, .chips .chip.on { background: #2f8f5e; color: #fff; border-color: #2f8f5e; }
+.mat-t input { width: 5.5em; padding: 6px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.mat-t td { vertical-align: middle; }
+.lab-pick { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #eee; }
+.lab-pick input { margin-top: 4px; width: 20px; height: 20px; }
+.tap-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid #eee; align-items: center; }
+.tap-name { display: flex; flex-direction: column; }
+.tap-name input { width: 5.5em; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 12px; }
+.tap-ctl { display: flex; align-items: center; gap: 4px; }
+.tap-ctl input { width: 3.6em; text-align: center; padding: 6px 2px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 16px; }
+.tap-b { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: #fff; font-size: 20px; line-height: 1; }
+.tap-b.plus { background: #2f8f5e; color: #fff; border-color: #2f8f5e; }
+.tap-sub { grid-column: 1 / -1; text-align: right; color: #2f6f57; min-height: 0; }
+.tap-time { padding: 8px 0; border-bottom: 1px solid #eee; }
+.tap-time .chips { margin-top: 6px; }
