@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 110; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 111; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -7378,7 +7378,10 @@ function openLabNames() {
 // 部位ごとに、骨欠損の形態・術式と材料・術前と再評価のPD/CAL/骨欠損の深さを記録し、改善量を出す。
 const RG_DEFECT = ['1壁性', '2壁性', '3壁性', '複合型', '囲繞性', 'クレーター状', '水平性'];
 const RG_FURC = ['なし', '1度', '2度', '3度'];
-const RG_MAT = ['EMD（エムドゲイン）', 'FGF-2（リグロス）', '骨補填材', '自家骨', '吸収性膜', '非吸収性膜', 'CTG併用'];
+const RG_MAT = ['EMD（エムドゲイン）', 'FGF-2（リグロス）', '骨補填材', '自家骨移植', '軟組織移植（CTG）', '遊離歯肉移植（FGG）', '吸収性膜', '非吸収性膜', 'チタンメッシュ', 'PRF・CGF（血液由来）', '根面処理'];
+// 前の記録の名前を新しい名前にそろえる
+const RG_OLD = { 自家骨: '自家骨移植', CTG併用: '軟組織移植（CTG）' };
+const rgMats = (m) => [...new Set((m.mats || []).map((x) => RG_OLD[x] || x))];
 const RG_CAUSES = ['プラークコントロール不良', '喫煙', '咬合性外傷・動揺', '欠損形態が不利', '術式・材料の選択', 'フラップの閉鎖・裂開', 'その他'];
 const rgDiff = (a, b) => (a !== '' && a != null && b !== '' && b != null ? Math.round((Number(a) - Number(b)) * 10) / 10 : null);
 function rgResult(m) {
@@ -7409,7 +7412,7 @@ function regenHTML(c) {
         (m, i) => `<div class="exercise">
         <div class="row"><input type="text" data-rg="${i}-site" value="${esc(m.site || '')}" placeholder="部位（例：#36 遠心）" class="grow"><button type="button" class="btn ghost sm" data-rgdel="${i}">✕</button></div>
         <div class="row small" style="margin-top:6px">欠損 ${sel(i, 'defect', RG_DEFECT, m.defect, '-')} 分岐部 ${sel(i, 'furc', RG_FURC, m.furc, '-')}</div>
-        <h3>術式・材料</h3>${multiHTML('rgm' + i, RG_MAT, m.mats || [])}
+        <h3>術式・材料（いくつでも）</h3>${multiHTML('rgm' + i, RG_MAT, rgMats(m))}
         <table class="biz-t" style="margin-top:6px"><tr><th></th><th>PD</th><th>CAL</th><th>骨欠損</th></tr>
           <tr><td>術前</td><td>${num(i, 'pd0', m.pd0)}</td><td>${num(i, 'cal0', m.cal0)}</td><td>${num(i, 'bone0', m.bone0)}</td></tr>
           <tr><td>再評価</td><td>${num(i, 'pd1', m.pd1)}</td><td>${num(i, 'cal1', m.cal1)}</td><td>${num(i, 'bone1', m.bone1)}</td></tr>
@@ -7435,7 +7438,7 @@ function regenStatsHTML() {
     for (const m of c.regen || []) {
       const r = rgResult(m);
       if (r.pd == null && r.cal == null) continue;
-      for (const key of [`欠損：${m.defect || '不明'}`, ...(m.mats || []).map((x) => `材料：${x}`)]) {
+      for (const key of [`欠損：${m.defect || '不明'}`, ...rgMats(m).map((x) => `材料：${x}`)]) {
         groups[key] = groups[key] || { n: 0, pd: [], cal: [] };
         groups[key].n++;
         if (r.pd != null) groups[key].pd.push(r.pd);
@@ -7551,6 +7554,7 @@ const MOVE_TYPES = [
   ['その他', 'mm'],
 ];
 const APPLIANCES = ['ワイヤー', 'マウスピース'];
+const ORTHO_TECH = ['ワイヤー（表側）', 'ワイヤー（裏側）', 'マウスピース（院内で作製）', 'マウスピース（外注）', 'アンカースクリュー', '部分矯正', '抜歯あり', '抜歯なし', '顎間ゴム', '拡大装置', 'MFT（舌・口の筋トレ）', '保定装置'];
 // 予定どおり動かなかったときの原因
 const MOVE_CAUSES = ['アンカーの不足', 'メカニクスの不備', '干渉（咬合・隣接歯など）', 'コンプライアンス不足（顎間ゴム・装着時間）', '失活歯などの局所因子', '骨の状態（皮質骨・骨密度）', 'その他'];
 // 予定より時間がかかった、または予定の量まで動かなかった
@@ -7600,6 +7604,7 @@ function movesHTML(c) {
   const moves = c.moves || [];
   return `<div class="card"><h2>歯の移動：予測と実際</h2>
     <h3>装置</h3>${choicesHTML('bgapp', APPLIANCES.map((a) => [a, a]), c.appliance || null)}
+    <h3>矯正の方法（いくつでも）</h3>${multiHTML('bgortho', ORTHO_TECH, c.orthoTech || [])}
     <p class="muted" style="margin:6px 0 0">術前の分析で決めた動きを1つずつ入れます（例：上顎両側6 の遠心移動 3mm）。終わったら実際の量と期間を入れてください。</p>
     ${moves
       .map(
@@ -7741,6 +7746,7 @@ function bigCasesHTML() {
         return `<div class="list-item" data-big="${c.id}"><div class="row" style="justify-content:space-between"><b>${c.src ? '📄 ' : ''}${esc(kindLabel(c))}${c.mark ? ` <span class="muted">${esc(c.mark)}</span>` : ''}${c.check ? ' <span class="small" style="color:#b5602f">⚠確認</span>' : ''}</b>
           <span class="small">${(c.photos || []).length ? `📷${c.photos.length} ` : ''}${esc(BIG_STATUS.find((s) => s[0] === c.status)?.[1] || '')}</span></div>
           <div class="meta">契約${man1(Number(c.contract) || 0)}${x.rate != null && x.cost ? ` ・ 利益${man1(x.profit)}（${Math.round(x.rate * 100)}%）` : ''}${x.rate2 != null ? ` ・ 時間代込み${Math.round(x.rate2 * 100)}%` : ''}${x.hours ? ` ・ ${Math.round(x.hours * 10) / 10}時間` : ''}${x.visits ? ` ・ ${x.visits}回` : ''}${x.months != null ? ` ・ ${x.months}か月` : ''}</div>
+          ${(c.orthoTech || []).length || (c.regen || []).some((m) => rgMats(m).length) ? `<div class="meta">${[...(c.orthoTech || []), ...new Set((c.regen || []).flatMap(rgMats))].map(esc).join('・')}</div>` : ''}
           ${x.visitDiff != null || x.monthDiff != null ? `<div class="meta">見通しとの差：${x.visitDiff != null ? `回数${sign(x.visitDiff)}` : ''}${x.monthDiff != null ? ` 期間${sign(x.monthDiff)}か月` : ''}</div>` : ''}</div>`;
       })
       .join('')}
@@ -7810,7 +7816,7 @@ function openPlanBase() {
 
 function bigRow(c) {
       const x = bigCalc(c);
-      return `${kindLabel(c)}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${(m.mats || []).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
+      return `${kindLabel(c)}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.orthoTech || []).length ? `｜矯正の方法：${c.orthoTech.join('・')}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${rgMats(m).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
 }
 function bigAskPrompt() {
   const rows = S.bigcases.filter((c) => c.status === 'done').map(bigRow);
@@ -7937,6 +7943,7 @@ function openBigCase(id) {
       syncItems(c, sheet, 'labItems');
       c.review = $('#bg-rev', sheet).value;
       c.appliance = picked(sheet, 'bgapp') || c.appliance || '';
+      if ($('[data-multi="bgortho"]', sheet)) c.orthoTech = readMulti(sheet, 'bgortho');
       c.phases = c.phases || [];
       c.phases.forEach((m, i) => {
         if ($(`[data-multi="phc${i}"]`, sheet)) m.causes = readMulti(sheet, 'phc' + i);
