@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 111; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 112; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -7378,7 +7378,7 @@ function openLabNames() {
 // 部位ごとに、骨欠損の形態・術式と材料・術前と再評価のPD/CAL/骨欠損の深さを記録し、改善量を出す。
 const RG_DEFECT = ['1壁性', '2壁性', '3壁性', '複合型', '囲繞性', 'クレーター状', '水平性'];
 const RG_FURC = ['なし', '1度', '2度', '3度'];
-const RG_MAT = ['EMD（エムドゲイン）', 'FGF-2（リグロス）', '骨補填材', '自家骨移植', '軟組織移植（CTG）', '遊離歯肉移植（FGG）', '吸収性膜', '非吸収性膜', 'チタンメッシュ', 'PRF・CGF（血液由来）', '根面処理'];
+const RG_MAT = ['FGF-2（リグロス）', '骨補填材', '自家骨移植', '軟組織移植（CTG）', '遊離歯肉移植（FGG）', '吸収性膜', '非吸収性膜', 'チタンメッシュ', '根面処理'];
 // 前の記録の名前を新しい名前にそろえる
 const RG_OLD = { 自家骨: '自家骨移植', CTG併用: '軟組織移植（CTG）' };
 const rgMats = (m) => [...new Set((m.mats || []).map((x) => RG_OLD[x] || x))];
@@ -7554,7 +7554,7 @@ const MOVE_TYPES = [
   ['その他', 'mm'],
 ];
 const APPLIANCES = ['ワイヤー', 'マウスピース'];
-const ORTHO_TECH = ['ワイヤー（表側）', 'ワイヤー（裏側）', 'マウスピース（院内で作製）', 'マウスピース（外注）', 'アンカースクリュー', '部分矯正', '抜歯あり', '抜歯なし', '顎間ゴム', '拡大装置', 'MFT（舌・口の筋トレ）', '保定装置'];
+const ORTHO_TECH = ['ワイヤー', 'マウスピース（院内で作製）', 'アンカースクリュー', '部分矯正', '抜歯あり', '抜歯なし', '顎間ゴム', '拡大装置', 'MFT（舌・口の筋トレ）', '保定装置'];
 // 予定どおり動かなかったときの原因
 const MOVE_CAUSES = ['アンカーの不足', 'メカニクスの不備', '干渉（咬合・隣接歯など）', 'コンプライアンス不足（顎間ゴム・装着時間）', '失活歯などの局所因子', '骨の状態（皮質骨・骨密度）', 'その他'];
 // 予定より時間がかかった、または予定の量まで動かなかった
@@ -7604,7 +7604,7 @@ function movesHTML(c) {
   const moves = c.moves || [];
   return `<div class="card"><h2>歯の移動：予測と実際</h2>
     <h3>装置</h3>${choicesHTML('bgapp', APPLIANCES.map((a) => [a, a]), c.appliance || null)}
-    <h3>矯正の方法（いくつでも）</h3>${multiHTML('bgortho', ORTHO_TECH, c.orthoTech || [])}
+    <h3>矯正の方法（いくつでも）</h3>${multiHTML('bgortho', ORTHO_TECH, (c.orthoTech || []).map((x) => (x === 'ワイヤー（表側）' ? 'ワイヤー' : x)))}
     <p class="muted" style="margin:6px 0 0">術前の分析で決めた動きを1つずつ入れます（例：上顎両側6 の遠心移動 3mm）。終わったら実際の量と期間を入れてください。</p>
     ${moves
       .map(
