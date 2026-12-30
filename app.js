@@ -1,11 +1,11 @@
 'use strict';
-const APP_VERSION = 112; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 114; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
 /* ---------- 保存（IndexedDB） ---------- */
 const DB_NAME = 'seicho-log';
-const KEYS = ['days', 'drinks', 'workouts', 'cardio', 'body', 'books', 'readLogs', 'engLogs', 'words', 'readQs', 'consults', 'treatments', 'labs', 'labTypes', 'cases', 'notes', 'noteCats', 'chores', 'papers', 'blog', 'biz', 'bigcases', 'labOrders', 'tools', 'reports', 'goals', 'secret', 'settings'];
+const KEYS = ['days', 'drinks', 'workouts', 'cardio', 'body', 'books', 'readLogs', 'engLogs', 'words', 'readQs', 'consults', 'treatments', 'labs', 'labTypes', 'cases', 'notes', 'noteCats', 'chores', 'papers', 'blog', 'biz', 'bigcases', 'labOrders', 'tools', 'reports', 'goals', 'mris', 'secret', 'settings'];
 let db;
 const S = {};
 
@@ -43,6 +43,7 @@ function save(key) {
 
 const DEFAULTS = {
   tools: [],
+  mris: [],
   reports: [],
   goals: [],
   days: {},
@@ -3990,7 +3991,7 @@ function openTreatmentMenu() {
 /* ========== 仕事（相談・院内技工） ========== */
 let workTab = 'consult';
 function renderWork(v) {
-  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['consult', '相談'], ['lab', '院内技工'], ['clinic', '臨床ノート'], ['papers', '文献'], ['blog', 'ブログ'], ['chores', '雑務'], ['tools', '道具'], ['biz', '経営']], workTab)}</div><div id="work-body"></div>`;
+  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['consult', '相談'], ['lab', '院内技工'], ['clinic', '臨床ノート'], ['papers', '文献'], ['blog', 'ブログ'], ['chores', '雑務'], ['tools', '道具'], ['mri', 'MRI'], ['biz', '経営']], workTab)}</div><div id="work-body"></div>`;
   bindChoices(v, 'work', (x) => {
     workTab = x || workTab;
     render();
@@ -4003,6 +4004,7 @@ function renderWork(v) {
   else if (workTab === 'blog') renderBlog(body);
   else if (workTab === 'biz') renderBiz(body);
   else if (workTab === 'tools') renderTools(body);
+  else if (workTab === 'mri') renderMri(body);
   else renderConsult(body);
 }
 
@@ -7463,6 +7465,8 @@ function regenStatsHTML() {
 // 1本ごとに、骨質・骨量・術式・初期固定・ISQ と、「埋入から印象まで」の予測と実際を記録する。
 // 終わったものから、術式ごと（骨質別も）の平均期間と予測比を出し、次の予測の目安にする。
 const IMP_METHODS = ['通常埋入（遅延）', '抜歯即時', '早期埋入', 'GBR同時', 'GBR段階', 'サイナス（ラテラル）', 'サイナス（クレスタル）', 'ソケットプリザベーション後'];
+const IMP_MAKERS = ['ストローマン', 'ノーベルバイオケア', 'デンツプライシロナ（アストラテック）', 'ジンマー・バイオメット', 'バイオホライズン', 'オステム', 'メガジェン', 'ネオデント', '京セラ', 'ジーシー', 'その他'];
+const IMP_TECH = ['サージカルガイド', 'フリーハンド', 'フラップレス', '1回法', '2回法', '即時荷重', '軟組織移植（同時）', '骨補填材', '吸収性膜', '非吸収性膜・チタンメッシュ'];
 const IMP_QUALITY = ['1', '2', '3', '4'];
 const IMP_VOLUME = ['A', 'B', 'C', 'D', 'E'];
 const impActual = (m) => (m.placeDate && m.impDate ? monthsBetween(m.placeDate, m.impDate) : Number(m.actualMonths) || null);
@@ -7510,7 +7514,9 @@ function implantsHTML(c) {
       .map(
         (m, i) => `<div class="exercise">
         <div class="row"><input type="text" data-im="${i}-site" value="${esc(m.site || '')}" placeholder="部位（例：#36）" class="grow"><button type="button" class="btn ghost sm" data-imdel="${i}">✕</button></div>
-        <div class="row" style="margin-top:6px">${sel(i, 'method', IMP_METHODS, m.method, '術式')}</div>
+        <div class="row" style="margin-top:6px">${sel(i, 'maker', IMP_MAKERS, m.maker, 'メーカー')}<input type="text" data-im="${i}-product" value="${esc(m.product || '')}" placeholder="製品・太さ×長さ（例：BLT 4.1×10）" class="grow"></div>
+        <div class="row" style="margin-top:6px">${sel(i, 'method', IMP_METHODS, m.method, '埋入の時期・骨造成')}</div>
+        <div class="small" style="margin-top:6px">術式（いくつでも）</div>${multiHTML('imt' + i, IMP_TECH, m.tech || [])}
         <div class="row small" style="margin-top:6px">骨質 ${sel(i, 'quality', IMP_QUALITY, m.quality, '-')} 骨量 ${sel(i, 'volume', IMP_VOLUME, m.volume, '-')}</div>
         <div class="row small" style="margin-top:6px">埋入トルク（術直後） ${num(i, 'torque', m.torque, 'Ncm')} Ncm ・ ISQ 埋入時 ${num(i, 'isq1', m.isq1, '')} 印象前 ${num(i, 'isq2', m.isq2, '')}</div>
         <div class="row small" style="margin-top:6px">予測：埋入から印象まで ${num(i, 'planMonths', m.planMonths, 'か月')} か月</div>
@@ -7746,7 +7752,9 @@ function bigCasesHTML() {
         return `<div class="list-item" data-big="${c.id}"><div class="row" style="justify-content:space-between"><b>${c.src ? '📄 ' : ''}${esc(kindLabel(c))}${c.mark ? ` <span class="muted">${esc(c.mark)}</span>` : ''}${c.check ? ' <span class="small" style="color:#b5602f">⚠確認</span>' : ''}</b>
           <span class="small">${(c.photos || []).length ? `📷${c.photos.length} ` : ''}${esc(BIG_STATUS.find((s) => s[0] === c.status)?.[1] || '')}</span></div>
           <div class="meta">契約${man1(Number(c.contract) || 0)}${x.rate != null && x.cost ? ` ・ 利益${man1(x.profit)}（${Math.round(x.rate * 100)}%）` : ''}${x.rate2 != null ? ` ・ 時間代込み${Math.round(x.rate2 * 100)}%` : ''}${x.hours ? ` ・ ${Math.round(x.hours * 10) / 10}時間` : ''}${x.visits ? ` ・ ${x.visits}回` : ''}${x.months != null ? ` ・ ${x.months}か月` : ''}</div>
-          ${(c.orthoTech || []).length || (c.regen || []).some((m) => rgMats(m).length) ? `<div class="meta">${[...(c.orthoTech || []), ...new Set((c.regen || []).flatMap(rgMats))].map(esc).join('・')}</div>` : ''}
+          ${c.core ? `<div class="case-core-line">🎯 ${esc(c.core.split('\n')[0]).slice(0, 70)}</div>` : ''}
+          ${c.summary ? `<div class="case-sum-line">${esc(c.summary.split('\n')[0]).slice(0, 70)}</div>` : ''}
+          ${caseTags(c).length ? `<div class="case-tags">${caseTags(c).map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
           ${x.visitDiff != null || x.monthDiff != null ? `<div class="meta">見通しとの差：${x.visitDiff != null ? `回数${sign(x.visitDiff)}` : ''}${x.monthDiff != null ? ` 期間${sign(x.monthDiff)}か月` : ''}</div>` : ''}</div>`;
       })
       .join('')}
@@ -7755,6 +7763,7 @@ function bigCasesHTML() {
     ${regenStatsHTML()}
     ${phaseStatsHTML()}
     ${stepStatsHTML()}
+    ${caseStatsHTML()}
     <button class="btn sub wide" id="big-add" style="margin-top:8px">＋ 大型症例を追加</button>
     <button class="btn ghost wide" id="big-matset" style="margin-top:8px">⚙ 保険点数・材料・技工の単価と時間の費用を設定</button>
     <button class="btn ghost wide" id="plan-base" style="margin-top:8px">治療計画のベースを見る・書き足す</button>
@@ -7816,7 +7825,7 @@ function openPlanBase() {
 
 function bigRow(c) {
       const x = bigCalc(c);
-      return `${kindLabel(c)}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.orthoTech || []).length ? `｜矯正の方法：${c.orthoTech.join('・')}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${rgMats(m).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
+      return `${kindLabel(c)}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.core ? `｜要点：${c.core}` : ''}${(c.askDocs || []).filter((d) => d.name).length ? `｜相談：${c.askDocs.filter((d) => d.name).map((d) => `${d.name}（${d.status === 'asked' ? '相談済み' : '相談したい'}）${d.q ? ' 質問：' + d.q : ''}${d.a ? ' 答え：' + d.a : ''}`).join('、')}` : ''}${c.summary ? `｜概要：${c.summary}` : ''}${perioCalc(c.perio).stage ? `｜歯周炎 ステージ${perioCalc(c.perio).stage}・グレード${perioCalc(c.perio).grade || '-'}` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.orthoTech || []).length ? `｜矯正の方法：${c.orthoTech.join('・')}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${rgMats(m).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
 }
 function bigAskPrompt() {
   const rows = S.bigcases.filter((c) => c.status === 'done').map(bigRow);
@@ -7887,6 +7896,7 @@ function openBigCase(id) {
         <p class="muted" style="margin:0 0 8px">① を押してClaudeのアプリに写真と一緒に送り、返事のコード欄をコピーして ② を押すと、金額や見通しが入ります。名前は読み取らないよう頼んであります。</p>
         <div class="row"><button type="button" class="btn sub grow" id="bg-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="bg-paste">② 貼り付ける</button></div>
       </div>
+      ${caseSummaryHTML(c)}
       <h3>種類（いくつでも選べます）</h3>${multiHTML('bgkind', BIG_KINDS, bigKinds(c))}
       <h3>状態</h3>${choicesHTML('bgst', BIG_STATUS, c.status)}
       ${c.src ? `<div class="card" style="background:#eef6f1"><h2>📄 説明資料から</h2><p class="small"><b>${esc(c.srcTitle || '')}</b></p>${c.plan ? `<p class="small">${esc(c.plan).replace(/\n/g, '<br>')}</p>` : ''}${c.check ? `<p class="small" style="color:#b5602f">⚠ ${esc(c.check)}</p>` : ''}</div>` : ''}
@@ -7918,6 +7928,9 @@ function openBigCase(id) {
         </div>
         ${!c.visitDates.length ? `<div class="row" style="margin-top:6px">${num('visits', 'まとめて入れる場合の回数', '回')}</div>` : ''}
       </div>
+      ${perioHTML(c)}
+      ${mriCardHTML(c)}
+      ${gingivaHTML(c)}
       ${stepsHTML(c)}
       ${hasKind(c, '全顎矯正') || (c.moves || []).length ? movesHTML(c) : ''}
       ${hasKind(c, 'インプラント') || (c.implants || []).length ? implantsHTML(c) : ''}
@@ -7938,6 +7951,8 @@ function openBigCase(id) {
       $$('[data-bg]', sheet).forEach((i) => (c[i.dataset.bg] = i.value === '' ? '' : Number(i.value)));
       $$('[data-bgd]', sheet).forEach((i) => (c[i.dataset.bgd] = i.value));
       syncSteps(c, sheet);
+      syncPerio(c, sheet);
+      if ($('[data-mr]', sheet)) c.mri = readMriExams(sheet, c.mri);
       syncItems(c, sheet, 'insItems');
       syncItems(c, sheet, 'mats');
       syncItems(c, sheet, 'labItems');
@@ -7973,6 +7988,9 @@ function openBigCase(id) {
         m[k] = ['pd0', 'pd1', 'cal0', 'cal1', 'bone0', 'bone1'].includes(k) ? (el.value === '' ? '' : Number(el.value)) : el.value;
       });
       c.implants = c.implants || [];
+      (c.implants || []).forEach((m, i) => {
+        if ($(`[data-multi="imt${i}"]`, sheet)) m.tech = readMulti(sheet, 'imt' + i);
+      });
       $$('[data-im]', sheet).forEach((el) => {
         const [i, k] = el.dataset.im.split('-');
         const m = c.implants[Number(i)];
@@ -8088,6 +8106,12 @@ function openBigCase(id) {
     };
     $$('[data-fm]', sheet).forEach((el) => (el.oninput = refreshPh));
     bindSteps(c, sheet, sync, redraw, recalc);
+    bindPerio(c, sheet, sync, redraw);
+    $('#ad-add', sheet).onclick = () => (sync(), (c.askDocs = [...(c.askDocs || []), { name: '', status: 'want' }]), redraw());
+    $$('[data-addel]', sheet).forEach((b) => (b.onclick = () => (sync(), c.askDocs.splice(Number(b.dataset.addel), 1), redraw())));
+    (c.askDocs || []).forEach((_, i) => bindChoices(sheet, 'ads' + i, () => {}));
+    $('#mr-add', sheet)?.addEventListener('click', () => (sync(), (c.mri = [...(c.mri || []), newMriExam(c.mri)]), redraw()));
+    $$('[data-mrdel]', sheet).forEach((b) => (b.onclick = () => (sync(), c.mri.splice(Number(b.dataset.mrdel), 1), redraw())));
     $('#ph-add', sheet)?.addEventListener('click', () => {
       sync();
       c.phases.push({ name: '' });
@@ -9585,4 +9609,370 @@ function stepStatsHTML() {
   return `<h3 style="margin-top:14px">🗂 工程ごとのチェアタイム（見通しと実際）</h3>
     ${rows.length ? `<div class="yr-scroll"><table class="biz-t"><tr><th>工程</th><th>件数</th><th>見通し平均</th><th>実際平均</th><th>実際÷見通し</th></tr>${rows.map(([k, x]) => `<tr><td>${esc(k)}</td><td>${x.n}</td><td>${Math.round(x.p / x.n)}分</td><td>${Math.round(x.a / x.n)}分</td><td>${Math.round((x.a / x.p) * 100)}%</td></tr>`).join('')}</table></div><p class="muted small" style="margin:4px 0 0">100%より大きい工程は、次から見通しを長めにとると外れにくくなります。</p>` : ''}
     ${Object.keys(cnt).length ? `<p class="small" style="margin-top:6px"><b>ずれた原因：</b>${Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}回`).join('、')}</p>` : ''}`;
+}
+
+
+/* ---------- 大型症例：概要・歯周病の新分類（ステージ・グレード）・歯肉（メイナード・カイロ）・統計 ---------- */
+function caseTags(c) {
+  const t = [];
+  const pc = perioCalc(c.perio);
+  if (pc.stage) t.push(`歯周炎 ステージ${pc.stage}${pc.grade ? '・グレード' + pc.grade : ''}${c.perio?.extent ? '・' + c.perio.extent : ''}`);
+  for (const d of c.askDocs || []) if (d.name) t.push(`${d.status === 'asked' ? '✅ 相談済み' : '❓ 相談したい'}：${d.name}`);
+  const lm = (c.mri || []).filter((e) => e.R?.piper || e.L?.piper).slice(-1)[0];
+  if (lm) t.push(`MRI 右${lm.R?.piper || '-'}・左${lm.L?.piper || '-'}（パイパー）`);
+  const imps = c.implants || [];
+  if (imps.length) t.push(`インプラント${imps.length}本${[...new Set(imps.map((m) => m.maker).filter(Boolean))].map((x) => '・' + x).join('')}`);
+  t.push(...(c.orthoTech || []));
+  t.push(...new Set((c.regen || []).flatMap(rgMats)));
+  for (const g of c.gingiva || []) {
+    const x = [g.site, g.maynard ? `メイナード${g.maynard}型` : '', g.cairo || ''].filter(Boolean).join(' ');
+    if (x) t.push(x);
+  }
+  return t;
+}
+function caseSummaryHTML(c) {
+  const tags = caseTags(c);
+  return `<div class="case-sum"><h2>📋 症例の概要</h2>
+    <label class="field core-f"><span class="row" style="justify-content:space-between">🎯 この症例の要点（重箱の真ん中） ${voiceBtn('bg-core')}</span><textarea id="bg-core" rows="2" placeholder="この症例でいちばん大事なこと・外してはいけないこと（例：顎位を先に安定させてから補綴）">${esc(c.core || '')}</textarea></label>
+    ${tags.length ? `<div class="case-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+    ${askDocsHTML(c)}
+    <label class="field" style="margin:6px 0 0"><span class="row" style="justify-content:space-between">主訴・診断・治療方針を2〜3行で ${voiceBtn('bg-sum')}</span><textarea id="bg-sum" rows="3" placeholder="例：右下の痛みで来院。広汎型ステージⅢ・グレードB。歯周基本治療→再生療法→矯正→補綴の順で進める">${esc(c.summary || '')}</textarea></label></div>`;
+}
+
+// 2017年 AAP/EFP 新分類。重症度（CAL・骨吸収・歯の喪失）と複雑さ（PD・垂直性・分岐部・複雑な治療の必要）で一番重いものをとる
+const PR_FURC = ['なし', 'Ⅰ度', 'Ⅱ度', 'Ⅲ度'];
+const PR_EXTENT = ['限局型（30%未満）', '広汎型（30%以上）', '臼歯・切歯パターン'];
+const PR_SMOKE = [['no', '吸わない'], ['lt10', '1日10本未満'], ['ge10', '1日10本以上']];
+const PR_DM = [['no', '糖尿病なし'], ['lt7', 'HbA1c 7.0未満'], ['ge7', 'HbA1c 7.0以上']];
+const ROMAN = { 1: 'Ⅰ', 2: 'Ⅱ', 3: 'Ⅲ', 4: 'Ⅳ' };
+function perioCalc(pr) {
+  if (!pr) return {};
+  const n = (k) => (pr[k] === '' || pr[k] == null ? null : Number(pr[k]));
+  const why = [];
+  let st = 0;
+  const up = (v, r) => {
+    if (v > st) st = v;
+    why.push(r);
+  };
+  const cal = n('cal');
+  if (cal != null) up(cal >= 5 ? 3 : cal >= 3 ? 2 : cal >= 1 ? 1 : 0, `CAL ${cal}mm`);
+  const bl = n('bone');
+  if (bl != null) up(bl > 33 ? 3 : bl >= 15 ? 2 : bl > 0 ? 1 : 0, `骨吸収 ${bl}%`);
+  const lost = n('lost');
+  if (lost != null && lost > 0) up(lost >= 5 ? 4 : 3, `歯周病で失った歯 ${lost}本`);
+  const pd = n('pd');
+  if (pd != null) up(pd >= 6 ? 3 : pd >= 5 ? 2 : 1, `最大PD ${pd}mm`);
+  if (pr.vertical) up(3, '垂直性骨欠損3mm以上');
+  if (pr.furc === 'Ⅱ度' || pr.furc === 'Ⅲ度') up(3, `分岐部病変${pr.furc}`);
+  const remain = n('remain');
+  if ((pr.complex || (remain != null && remain < 20)) && st >= 3) up(4, pr.complex ? '複雑な治療が必要（咬合崩壊・二次性咬合性外傷など）' : `残っている歯 ${remain}本`);
+  let stage = pr.stageManual ? Number(pr.stageManual) : st || null;
+  // グレード：骨吸収%÷年齢、喫煙・糖尿病で上げる
+  let gr = null;
+  const age = n('age');
+  const gw = [];
+  if (bl != null && age) {
+    const r = bl / age;
+    gr = r > 1 ? 3 : r >= 0.25 ? 2 : 1;
+    gw.push(`骨吸収÷年齢 ${Math.round(r * 100) / 100}`);
+  }
+  const g2 = (v, r) => {
+    gr = Math.max(gr || 2, v);
+    gw.push(r);
+  };
+  if (pr.smoke === 'lt10') g2(2, '喫煙10本未満');
+  if (pr.smoke === 'ge10') g2(3, '喫煙10本以上');
+  if (pr.dm === 'lt7') g2(2, '糖尿病（HbA1c 7.0未満）');
+  if (pr.dm === 'ge7') g2(3, '糖尿病（HbA1c 7.0以上）');
+  const grade = pr.gradeManual || (gr ? 'ABC'[gr - 1] : null);
+  return { stage: stage ? ROMAN[stage] : null, grade, why, gw, auto: !pr.stageManual && !pr.gradeManual };
+}
+const PERIO_PROMPT = `この写真は歯科のパノラマX線写真、または歯周ポケット検査表（プロービングチャート）です。歯周炎の新分類（2017年 AAP/EFP）に使う数値を読み取り、JSONだけを \`\`\`json のコードブロック1つで出してください。
+・患者さんの氏名・生年月日・ID などの個人情報は絶対に出力しない
+・読み取れない項目は null
+・cal：いちばん重い部位の歯間部のアタッチメントロス（mm）。チャートにCALが無ければ PD と歯肉退縮から推定し、note に「推定」と書く
+・bone：いちばん重い部位の骨吸収（歯根長に対する%）。パノラマから
+・pd：最大の歯周ポケットの深さ（mm）
+・lost：歯周病で失ったと考えられる歯の本数（わかる範囲で）
+・remain：残っている歯の本数
+・vertical：3mm以上の垂直性骨欠損があれば true
+・furc：分岐部病変のいちばん重い度合い（"なし" "Ⅰ度" "Ⅱ度" "Ⅲ度"）
+・extent：骨吸収・CALのある歯の割合が30%未満なら "限局型（30%未満）"、30%以上なら "広汎型（30%以上）"、第一大臼歯と切歯だけなら "臼歯・切歯パターン"
+・note：気づいたことを短く
+{"cal":null,"bone":null,"pd":null,"lost":null,"remain":null,"vertical":null,"furc":null,"extent":null,"note":""}`;
+function perioHTML(c) {
+  const pr = c.perio || {};
+  const x = perioCalc(pr);
+  const has = Object.keys(pr).some((k) => pr[k] !== '' && pr[k] != null && pr[k] !== false);
+  const n = (k, label, unit, ph = '') => `<label class="field grow"><span>${label}${unit ? `（${unit}）` : ''}</span><input type="number" inputmode="decimal" data-pr="${k}" value="${esc(pr[k] ?? '')}" placeholder="${ph}"></label>`;
+  const sel = (k, opts, ph) => `<select data-pr="${k}"><option value="">${ph}</option>${opts.map((o) => (Array.isArray(o) ? `<option value="${o[0]}" ${pr[k] === o[0] ? 'selected' : ''}>${o[1]}</option>` : `<option ${pr[k] === o ? 'selected' : ''}>${o}</option>`)).join('')}</select>`;
+  return `<details class="card"${has ? ' open' : ''}><summary><h2 style="display:inline">🦷 歯周病の分類（ステージ・グレード）</h2> <span class="pr-badge" id="pr-badge">${x.stage ? `ステージ${x.stage}${x.grade ? '・グレード' + x.grade : ''}` : '未入力'}</span></summary>
+    <div class="row" style="margin:8px 0"><button type="button" class="btn sub grow" id="pr-copy">① 写真から：頼む文章をコピー</button><button type="button" class="btn grow" id="pr-paste">② 貼り付ける</button></div>
+    <p class="muted small" style="margin:0 0 6px">パノラマかプロービングチャートの写真と一緒にClaudeのアプリに送り、返事のコード欄をコピーして②を押すと数値が入ります。手で入れてもかまいません。</p>
+    <div class="row">${n('age', '年齢', '歳')}<label class="field grow"><span>検査日</span><input type="date" data-pr="date" value="${esc(pr.date || '')}"></label></div>
+    <h3>パノラマ・プロービングから</h3>
+    <div class="row">${n('cal', '最大の歯間部CAL', 'mm')}${n('bone', '最大の骨吸収', '%', '歯根長に対して')}</div>
+    <div class="row">${n('pd', '最大PD', 'mm')}${n('lost', '歯周病で失った歯', '本')}${n('remain', '残っている歯', '本')}</div>
+    <div class="row small" style="gap:10px;align-items:center;flex-wrap:wrap"><label class="row" style="gap:4px"><input type="checkbox" data-pr="vertical"${pr.vertical ? ' checked' : ''}> 垂直性骨欠損 3mm以上</label>分岐部 ${sel('furc', PR_FURC, '-')}</div>
+    <label class="row small" style="gap:4px;margin-top:6px"><input type="checkbox" data-pr="complex"${pr.complex ? ' checked' : ''}> 複雑な治療が必要（咬合崩壊・二次性咬合性外傷・歯の移動や挺出・噛みにくさ）</label>
+    <div class="row small" style="gap:8px;margin-top:6px;flex-wrap:wrap">範囲 ${sel('extent', PR_EXTENT, '-')} 喫煙 ${sel('smoke', PR_SMOKE, '-')} 糖尿病 ${sel('dm', PR_DM, '-')}</div>
+    <div class="pr-result" id="pr-result">${perioResultHTML(pr)}</div>
+    <div class="row small" style="gap:8px;margin-top:6px">手で決める：ステージ ${sel('stageManual', [['1', 'Ⅰ'], ['2', 'Ⅱ'], ['3', 'Ⅲ'], ['4', 'Ⅳ']], '自動')} グレード ${sel('gradeManual', ['A', 'B', 'C'], '自動')}</div>
+    ${pr.note ? `<p class="small muted">写真からのメモ：${esc(pr.note)}</p>` : ''}
+  </details>`;
+}
+function perioResultHTML(pr) {
+  const x = perioCalc(pr);
+  if (!x.stage && !x.grade) return '<span class="muted small">数値を入れると、ステージとグレードを自動で出します。</span>';
+  return `<b>ステージ${x.stage || '-'}${x.grade ? '・グレード' + x.grade : ''}</b>${pr.extent ? `（${esc(pr.extent)}）` : ''}${x.auto ? '' : ' <span class="small">（手で決めた）</span>'}
+    <div class="small muted">ステージの根拠：${x.why.map(esc).join('、') || '-'}<br>グレードの根拠：${x.gw.map(esc).join('、') || '情報なし（ふつうはB）'}</div>`;
+}
+const MAYNARD = [['1', '1型：歯肉 厚い・骨 厚い'], ['2', '2型：歯肉 薄い・骨 厚い'], ['3', '3型：歯肉 厚い・骨 薄い'], ['4', '4型：歯肉 薄い・骨 薄い']];
+const CAIRO = [['RT1', 'RT1：隣接面の付着の喪失なし'], ['RT2', 'RT2：隣接面の喪失 ≦ 頬側'], ['RT3', 'RT3：隣接面の喪失 ＞ 頬側']];
+function gingivaHTML(c) {
+  const list = c.gingiva || [];
+  const sel = (i, k, opts, v, ph) => `<select data-gv="${i}-${k}" class="grow"><option value="">${ph}</option>${opts.map(([val, l]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const num = (i, k, v, ph) => `<input type="number" inputmode="decimal" class="num" style="width:58px" data-gv="${i}-${k}" value="${esc(v ?? '')}" placeholder="${ph}">`;
+  return `<details class="card"${list.length ? ' open' : ''}><summary><h2 style="display:inline">🩷 歯肉の分類（メイナード・カイロ）</h2> <span class="small">${list.length ? list.length + '部位' : ''}</span></summary>
+    <p class="muted small" style="margin:6px 0">部位ごとに入れます。メイナードは歯肉と骨の厚み、カイロは歯肉退縮の分類です。</p>
+    ${list
+      .map(
+        (m, i) => `<div class="exercise">
+        <div class="row"><input type="text" data-gv="${i}-site" value="${esc(m.site || '')}" placeholder="部位（例：#31 唇側）" class="grow"><button type="button" class="btn ghost sm" data-gvdel="${i}">✕</button></div>
+        <div class="row" style="margin-top:6px">${sel(i, 'maynard', MAYNARD, m.maynard, 'メイナード分類')}</div>
+        <div class="row" style="margin-top:6px">${sel(i, 'cairo', CAIRO, m.cairo, 'カイロ分類（歯肉退縮）')}</div>
+        <div class="row small" style="margin-top:6px">退縮の深さ ${num(i, 'rec', m.rec, 'mm')} mm ・ 角化歯肉の幅 ${num(i, 'kt', m.kt, 'mm')} mm</div>
+        <div class="row small" style="margin-top:6px">再評価：退縮 ${num(i, 'rec1', m.rec1, 'mm')} mm ・ 角化歯肉 ${num(i, 'kt1', m.kt1, 'mm')} mm</div>
+      </div>`
+      )
+      .join('')}
+    <button type="button" class="btn sub sm" id="gv-add" style="margin-top:8px">＋ 部位を足す</button>
+  </details>`;
+}
+function syncPerio(c, sheet) {
+  const sm = $('#bg-sum', sheet);
+  if (sm) c.summary = sm.value.trim();
+  const co = $('#bg-core', sheet);
+  if (co) c.core = co.value.trim();
+  (c.askDocs || []).forEach((d, i) => {
+    const g = (k) => $(`[data-ad="${i}-${k}"]`, sheet);
+    if (!g('name')) return;
+    d.name = g('name').value.trim();
+    d.q = g('q').value.trim();
+    d.a = g('a').value.trim();
+    d.date = g('date').value;
+    d.status = picked(sheet, 'ads' + i) || d.status || 'want';
+  });
+  if ($('[data-pr]', sheet)) {
+    c.perio = c.perio || {};
+    $$('[data-pr]', sheet).forEach((el) => {
+      const k = el.dataset.pr;
+      c.perio[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
+    });
+  }
+  (c.gingiva || []).forEach((m, i) => {
+    $$(`[data-gv^="${i}-"]`, sheet).forEach((el) => {
+      const k = el.dataset.gv.split('-')[1];
+      m[k] = el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
+    });
+  });
+}
+function bindPerio(c, sheet, sync, redraw) {
+  const refresh = () => {
+    sync();
+    $('#pr-result', sheet).innerHTML = perioResultHTML(c.perio);
+    const x = perioCalc(c.perio);
+    $('#pr-badge', sheet).textContent = x.stage ? `ステージ${x.stage}${x.grade ? '・グレード' + x.grade : ''}` : '未入力';
+  };
+  $$('[data-pr]', sheet).forEach((el) => (el.oninput = el.onchange = refresh));
+  $('#pr-copy', sheet).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(PERIO_PROMPT);
+      toast('コピーしました。Claudeのアプリに写真と一緒に貼り付けてください', 3500);
+    } catch {
+      toast('コピーできませんでした');
+    }
+  };
+  $('#pr-paste', sheet).onclick = async () => {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {}
+    if (!text) text = prompt('Claudeの返事を貼り付けてください') || '';
+    try {
+      const r = parseBigReply(text);
+      sync();
+      c.perio = c.perio || {};
+      for (const k of ['cal', 'bone', 'pd', 'lost', 'remain', 'vertical', 'furc', 'extent', 'note']) if (r[k] != null && r[k] !== '') c.perio[k] = r[k];
+      redraw();
+      toast('入れました。数値を確かめてください');
+    } catch {
+      toast('読み取れませんでした。返事のコード欄をコピーしてください', 4000);
+    }
+  };
+  $('#gv-add', sheet).onclick = () => (sync(), (c.gingiva = [...(c.gingiva || []), { site: '' }]), redraw());
+  $$('[data-gvdel]', sheet).forEach((b) => (b.onclick = () => (sync(), c.gingiva.splice(Number(b.dataset.gvdel), 1), redraw())));
+}
+// 統計：これまでの症例の分類・方法を数える
+function caseStatsHTML() {
+  const cs = S.bigcases;
+  const cnt = (arr) => arr.filter(Boolean).reduce((a, k) => ((a[k] = (a[k] || 0) + 1), a), {});
+  const groups = [
+    ['歯周炎のステージ', cnt(cs.map((c) => perioCalc(c.perio).stage && 'ステージ' + perioCalc(c.perio).stage))],
+    ['歯周炎のグレード', cnt(cs.map((c) => perioCalc(c.perio).grade && 'グレード' + perioCalc(c.perio).grade))],
+    ['インプラントのメーカー（本）', cnt(cs.flatMap((c) => (c.implants || []).map((m) => m.maker)))],
+    ['埋入の時期・骨造成（本）', cnt(cs.flatMap((c) => (c.implants || []).map((m) => m.method)))],
+    ['インプラントの術式（本）', cnt(cs.flatMap((c) => (c.implants || []).flatMap((m) => m.tech || [])))],
+    ['矯正の方法', cnt(cs.flatMap((c) => c.orthoTech || []))],
+    ['再生療法の術式・材料（部位）', cnt(cs.flatMap((c) => (c.regen || []).flatMap(rgMats)))],
+    ['メイナード分類（部位）', cnt(cs.flatMap((c) => (c.gingiva || []).map((g) => g.maynard && g.maynard + '型')))],
+    ['カイロ分類（部位）', cnt(cs.flatMap((c) => (c.gingiva || []).map((g) => g.cairo)))],
+    ['相談した先生', cnt(cs.flatMap((c) => (c.askDocs || []).filter((d) => d.status === 'asked').map((d) => d.name)))],
+    ['相談したい先生（まだ）', cnt(cs.flatMap((c) => (c.askDocs || []).filter((d) => d.status !== 'asked').map((d) => d.name)))],
+    ['MRI パイパー分類（初回・関節）', cnt(cs.flatMap((c) => (c.mri || []).slice(0, 1).flatMap((e) => [e.R?.piper, e.L?.piper])))],
+  ].filter(([, o]) => Object.keys(o).length);
+  if (!groups.length) return '';
+  return `<h3 style="margin-top:14px">📊 症例の分類・方法の数</h3>
+    ${groups.map(([h, o]) => `<p class="small" style="margin:4px 0"><b>${h}：</b>${Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${v}`).join('、')}</p>`).join('')}
+    <p class="muted small" style="margin:4px 0 0">症例がたまったら、分類ごとの期間・利益率・改善量も比べられるようにしていきます。</p>`;
+}
+
+
+/* ---------- 顎関節MRI（パイパー分類） ---------- */
+const PIPER = [
+  ['1', '1：正常'],
+  ['2', '2：靱帯のゆるみ（円板の位置は正常）'],
+  ['3a', '3a：外側の部分的な転位・復位あり'],
+  ['3b', '3b：外側の部分的な転位・復位なし'],
+  ['4a', '4a：完全な転位・復位あり'],
+  ['4b', '4b：完全な転位・復位なし'],
+  ['5a', '5a：転位・復位なし＋骨の変化（初期）'],
+  ['5b', '5b：転位・復位なし＋骨の変化（進行）'],
+];
+const MRI_BONE = ['なし', '扁平化', '骨棘', '吸収・びらん', '硬化'];
+const MRI_LABEL = ['初診', '治療中', '円板整位後', '再評価'];
+const newMriExam = (list) => ({ date: today(), label: (list || []).length ? '再評価' : '初診', R: {}, L: {}, note: '' });
+function mriExamsHTML(list) {
+  const sel = (i, k, opts, v, ph) => `<select data-mr="${i}-${k}"><option value="">${ph}</option>${opts.map((o) => (Array.isArray(o) ? `<option value="${o[0]}" ${o[0] === v ? 'selected' : ''}>${o[1]}</option>` : `<option ${o === v ? 'selected' : ''}>${o}</option>`)).join('')}</select>`;
+  const side = (i, sd, x = {}) => `<div class="mr-side"><b>${sd === 'R' ? '右' : '左'}</b>
+      ${sel(i, sd + '.piper', PIPER, x.piper, 'パイパー分類')}
+      <div class="row small" style="gap:8px;align-items:center;margin-top:4px">骨 ${sel(i, sd + '.bone', MRI_BONE, x.bone, '-')}<label class="row" style="gap:4px"><input type="checkbox" data-mr="${i}-${sd}.eff"${x.eff ? ' checked' : ''}> 関節液がたまっている</label></div></div>`;
+  return list
+    .map(
+      (e, i) => `<div class="exercise">
+      <div class="row" style="gap:6px;align-items:center"><input type="date" data-mr="${i}-date" value="${esc(e.date || '')}">${sel(i, 'label', MRI_LABEL, e.label, '時期')}<span class="grow"></span><button type="button" class="btn ghost sm" data-mrdel="${i}">✕</button></div>
+      ${side(i, 'R', e.R)}${side(i, 'L', e.L)}
+      <input type="text" data-mr="${i}-note" value="${esc(e.note || '')}" placeholder="所見メモ（開口時の円板の動き・痛みなど）" style="margin-top:6px">
+    </div>`
+    )
+    .join('');
+}
+function readMriExams(sheet, old = []) {
+  const out = (old || []).map((e) => ({ ...e, R: { ...(e.R || {}) }, L: { ...(e.L || {}) } }));
+  $$('[data-mr]', sheet).forEach((el) => {
+    const [i, k] = [el.dataset.mr.slice(0, el.dataset.mr.indexOf('-')), el.dataset.mr.slice(el.dataset.mr.indexOf('-') + 1)];
+    const e = out[Number(i)];
+    if (!e) return;
+    const v = el.type === 'checkbox' ? el.checked : el.value;
+    if (k.includes('.')) {
+      const [sd, f] = k.split('.');
+      e[sd][f] = v;
+    } else e[k] = v;
+  });
+  return out;
+}
+const piperTxt = (e) => `右 ${e.R?.piper || '-'}・左 ${e.L?.piper || '-'}`;
+function mriCardHTML(c) {
+  const list = c.mri || [];
+  return `<details class="card"${list.length ? ' open' : ''}><summary><h2 style="display:inline">🧲 顎関節MRI（パイパー分類）</h2> <span class="small">${list.length ? `${list.length}回・最新 ${piperTxt(list[list.length - 1])}` : ''}</span></summary>
+    <p class="muted small" style="margin:6px 0">撮るたびに1回分を足します。初診と円板整位後などを並べると変化がわかります。</p>
+    ${mriExamsHTML(list)}
+    <button type="button" class="btn sub sm" id="mr-add" style="margin-top:8px">＋ MRIを足す</button></details>`;
+}
+// 仕事 → MRI タブ：大型症例のMRIと、MRIだけの記録をまとめて見る
+function mriEntries() {
+  const a = S.bigcases.filter((c) => (c.mri || []).length).map((c) => ({ kind: 'case', id: c.id, mark: c.mark, title: kindLabel(c), exams: c.mri }));
+  const b = S.mris.map((m) => ({ kind: 'solo', id: m.id, mark: m.mark, title: m.title || 'MRIのみ', exams: m.exams || [] }));
+  return [...a, ...b].sort((x, y) => (y.exams[y.exams.length - 1]?.date || '').localeCompare(x.exams[x.exams.length - 1]?.date || ''));
+}
+function renderMri(v) {
+  const es = mriEntries();
+  const first = {};
+  const last = {};
+  for (const e of es) {
+    const f = e.exams[0];
+    const l = e.exams[e.exams.length - 1];
+    for (const sd of ['R', 'L']) {
+      if (f?.[sd]?.piper) first[f[sd].piper] = (first[f[sd].piper] || 0) + 1;
+      if (e.exams.length > 1 && l?.[sd]?.piper) last[l[sd].piper] = (last[l[sd].piper] || 0) + 1;
+    }
+  }
+  const row = (o) => PIPER.map(([k]) => `<td>${o[k] || ''}</td>`).join('');
+  v.innerHTML = `<div class="card"><h2>🧲 顎関節MRI <span class="small">${es.length}人</span></h2>
+    <p class="muted small" style="margin:0 0 8px">名前は入れず、目印（カルテ番号など）で記録します。大型症例の中で入れたMRIもここに並びます。</p>
+    ${Object.keys(first).length ? `<div class="yr-scroll"><table class="biz-t"><tr><th>パイパー</th>${PIPER.map(([k]) => `<th>${k}</th>`).join('')}</tr><tr><td>初回（関節）</td>${row(first)}</tr>${Object.keys(last).length ? `<tr><td>最新（2回以上）</td>${row(last)}</tr>` : ''}</table></div>` : ''}
+    ${es.map((e) => `<div class="list-item" data-mri="${e.kind}:${e.id}"><div class="row" style="justify-content:space-between"><b>${e.kind === 'case' ? '📁 ' : ''}${esc(e.title)}${e.mark ? ` <span class="muted">${esc(e.mark)}</span>` : ''}</b><span class="small">${e.exams.length}回</span></div>
+      <div class="meta">${e.exams.map((x) => `${x.date ? jpDate(x.date) : ''}${x.label ? ' ' + esc(x.label) : ''}：${piperTxt(x)}`).join(' → ')}</div></div>`).join('') || '<p class="muted">まだありません</p>'}
+    <button class="btn sub wide" id="mri-add" style="margin-top:8px">＋ MRIを記録（大型症例でない人）</button></div>`;
+  $('#mri-add', v).onclick = () => openMri(null);
+  $$('[data-mri]', v).forEach((el) => (el.onclick = () => {
+    const [k, id] = el.dataset.mri.split(':');
+    k === 'case' ? openBigCase(id) : openMri(id);
+  }));
+}
+function openMri(id) {
+  const old = id ? S.mris.find((m) => m.id === id) : null;
+  const m = old ? structuredClone(old) : { id: uid(), created: Date.now(), mark: '', title: '', exams: [newMriExam([])] };
+  const draw = () => {
+    const sheet = openSheet('🧲 顎関節MRI', `
+      <div class="row"><label class="field grow"><span>目印（名前は入れない）</span><input type="text" id="mri-mark" value="${esc(m.mark)}" placeholder="例：カルテ 3369"></label></div>
+      <label class="field"><span>主訴・メモ</span><input type="text" id="mri-title" value="${esc(m.title)}" placeholder="例：開口障害・右顎の痛み"></label>
+      ${mriExamsHTML(m.exams)}
+      <button type="button" class="btn sub sm" id="mr-add">＋ MRIを足す</button>
+      <div class="row" style="margin-top:12px"><button class="btn grow" id="mri-save">保存</button>${old ? '<button class="btn ghost" id="mri-del">削除</button>' : ''}</div>`);
+    const sync = () => {
+      m.mark = $('#mri-mark', sheet).value.trim();
+      m.title = $('#mri-title', sheet).value.trim();
+      m.exams = readMriExams(sheet, m.exams);
+    };
+    $('#mr-add', sheet).onclick = () => (sync(), m.exams.push(newMriExam(m.exams)), draw());
+    $$('[data-mrdel]', sheet).forEach((b) => (b.onclick = () => (sync(), m.exams.splice(Number(b.dataset.mrdel), 1), draw())));
+    $('#mri-save', sheet).onclick = async () => {
+      sync();
+      const i = S.mris.findIndex((x) => x.id === m.id);
+      i >= 0 ? (S.mris[i] = m) : S.mris.push(m);
+      await save('mris');
+      closeSheet();
+      toast('保存しました');
+      render();
+    };
+    $('#mri-del', sheet)?.addEventListener('click', async () => {
+      if (!confirm('このMRIの記録を消しますか？')) return;
+      S.mris = S.mris.filter((x) => x.id !== m.id);
+      await save('mris');
+      closeSheet();
+      render();
+    });
+  };
+  draw();
+}
+
+
+/* ---------- 大型症例：相談したい・相談した先生 ---------- */
+function askDocsHTML(c) {
+  const list = c.askDocs || [];
+  const names = [...new Set(S.bigcases.flatMap((x) => (x.askDocs || []).map((d) => d.name)).filter(Boolean))];
+  return `<div class="ask-docs"><div class="small"><b>👨‍⚕️ この症例で相談したい・相談した先生</b></div>
+    <datalist id="ad-names">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+    ${list
+      .map(
+        (d, i) => `<div class="ad-row">
+        <div class="row" style="gap:6px;align-items:center"><input type="text" list="ad-names" data-ad="${i}-name" value="${esc(d.name || '')}" placeholder="先生の名前" class="grow"><button type="button" class="btn ghost sm" data-addel="${i}">✕</button></div>
+        <div class="row" style="gap:6px;align-items:center;margin-top:4px">${choicesHTML('ads' + i, [['want', '❓ 聞いてみたい'], ['asked', '✅ 聞いた']], d.status || 'want')}<input type="date" data-ad="${i}-date" value="${esc(d.date || '')}" title="聞いた日"></div>
+        <input type="text" data-ad="${i}-q" value="${esc(d.q || '')}" placeholder="聞きたいこと" style="margin-top:4px">
+        <input type="text" data-ad="${i}-a" value="${esc(d.a || '')}" placeholder="もらった答え・アドバイス" style="margin-top:4px">
+      </div>`
+      )
+      .join('')}
+    <button type="button" class="btn ghost sm" id="ad-add" style="margin-top:4px">＋ 先生を足す</button></div>`;
 }
