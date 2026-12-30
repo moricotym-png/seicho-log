@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 116; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 117; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -419,7 +419,7 @@ function renderToday(v) {
         <p class="small">${jpDate(k.date)}の症例です。${esc(k.procedure || '')}</p>
         <button class="btn sub" data-case="${k.id}">経過を追記する</button></div>`);
     }
-    for (const c of followUps()) {
+    for (const c of []) { // 相談タブは廃止（版117）。前の記録は残す
       notices.push(`<div class="card notice"><h2>${jpDate(c.date)}に相談した方、その後どうなりましたか？</h2>
         <p class="small">${esc(c.items.filter((i) => i.status === 'pending').map((i) => treatmentName(i)).join('、'))}</p>
         <div class="row"><button class="btn" data-consult="${c.id}">結果を入れる</button><button class="btn ghost" data-later="${c.id}">まだ検討中</button></div></div>`);
@@ -3989,14 +3989,15 @@ function openTreatmentMenu() {
 }
 
 /* ========== 仕事（相談・院内技工） ========== */
-let workTab = 'consult';
+let workTab = 'chores';
 function renderWork(v) {
-  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['consult', '相談'], ['lab', '院内技工'], ['clinic', '臨床ノート'], ['papers', '文献'], ['blog', 'ブログ'], ['chores', '雑務'], ['tools', '道具'], ['biz', '経営']], workTab)}</div><div id="work-body"></div>`;
+  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['chores', '雑務'], ['lab', '院内技工'], ['biz', '経営'], ['blog', 'ブログ'], ['clinic', '臨床ノート'], ['papers', '文献'], ['tools', '道具']], workTab)}</div><div id="work-body"></div>`;
   bindChoices(v, 'work', (x) => {
     workTab = x || workTab;
     render();
   });
   const body = $('#work-body', v);
+  if (workTab === 'consult') workTab = 'chores';
   if (workTab === 'lab') renderLab(body);
   else if (workTab === 'clinic') renderClinic(body);
   else if (workTab === 'chores') renderChores(body);
@@ -4004,7 +4005,7 @@ function renderWork(v) {
   else if (workTab === 'blog') renderBlog(body);
   else if (workTab === 'biz') renderBiz(body);
   else if (workTab === 'tools') renderTools(body);
-  else renderConsult(body);
+  else renderChores(body);
 }
 
 /* ========== 院内技工 ========== */
