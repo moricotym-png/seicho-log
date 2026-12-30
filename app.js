@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 115; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 116; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -7753,6 +7753,7 @@ function bigCasesHTML() {
           <div class="meta">契約${man1(Number(c.contract) || 0)}${x.rate != null && x.cost ? ` ・ 利益${man1(x.profit)}（${Math.round(x.rate * 100)}%）` : ''}${x.rate2 != null ? ` ・ 時間代込み${Math.round(x.rate2 * 100)}%` : ''}${x.hours ? ` ・ ${Math.round(x.hours * 10) / 10}時間` : ''}${x.visits ? ` ・ ${x.visits}回` : ''}${x.months != null ? ` ・ ${x.months}か月` : ''}</div>
           ${c.core ? `<div class="case-core-line">🎯 ${esc(c.core.split('\n')[0]).slice(0, 70)}</div>` : ''}
           ${c.summary ? `<div class="case-sum-line">${esc(c.summary.split('\n')[0]).slice(0, 70)}</div>` : ''}
+          ${(c.ideas || []).length ? `<div class="meta">💡 試したい${c.ideas.filter((d) => (d.status || 'idea') === 'idea').length}件・🧪 試した${c.ideas.filter((d) => d.status === 'tried').length}件</div>` : ''}
           ${caseTags(c).length ? `<div class="case-tags">${caseTags(c).map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
           ${x.visitDiff != null || x.monthDiff != null ? `<div class="meta">見通しとの差：${x.visitDiff != null ? `回数${sign(x.visitDiff)}` : ''}${x.monthDiff != null ? ` 期間${sign(x.monthDiff)}か月` : ''}</div>` : ''}</div>`;
       })
@@ -7763,6 +7764,7 @@ function bigCasesHTML() {
     ${phaseStatsHTML()}
     ${stepStatsHTML()}
     ${caseStatsHTML()}
+    ${ideaStatsHTML()}
     <button class="btn sub wide" id="big-add" style="margin-top:8px">＋ 大型症例を追加</button>
     <button class="btn ghost wide" id="big-matset" style="margin-top:8px">⚙ 保険点数・材料・技工の単価と時間の費用を設定</button>
     <button class="btn ghost wide" id="plan-base" style="margin-top:8px">治療計画のベースを見る・書き足す</button>
@@ -7824,7 +7826,7 @@ function openPlanBase() {
 
 function bigRow(c) {
       const x = bigCalc(c);
-      return `${kindLabel(c)}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.core ? `｜要点：${c.core}` : ''}${(c.askDocs || []).filter((d) => d.name).length ? `｜相談：${c.askDocs.filter((d) => d.name).map((d) => `${d.name}（${d.status === 'asked' ? '相談済み' : '相談したい'}）${d.q ? ' 質問：' + d.q : ''}${d.a ? ' 答え：' + d.a : ''}`).join('、')}` : ''}${c.summary ? `｜概要：${c.summary}` : ''}${perioCalc(c.perio).stage ? `｜歯周炎 ステージ${perioCalc(c.perio).stage}・グレード${perioCalc(c.perio).grade || '-'}` : ''}${c.review ? `｜メモ：${c.review}` : ''}${(c.orthoTech || []).length ? `｜矯正の方法：${c.orthoTech.join('・')}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${rgMats(m).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
+      return `${kindLabel(c)}｜提示${c.offer || '-'}万・契約${c.contract || '-'}万｜保険${c.insPoints || 0}点｜技工${Math.round(x.lab * 10) / 10}万・材料${c.material || 0}万・その他${c.otherCost || 0}万｜利益${man1(x.profit)}（${x.rate != null ? Math.round(x.rate * 100) : '-'}%）｜回数 見通し${c.planVisits || '-'}→実際${x.visits || '-'}｜期間 見通し${c.planMonths || '-'}か月→実際${x.months ?? '-'}か月｜チェア${c.chairHours || '-'}時間${x.perHour != null ? `（1時間あたり${man1(x.perHour)}）` : ''}${c.core ? `｜要点：${c.core}` : ''}${(c.askDocs || []).filter((d) => d.name).length ? `｜相談：${c.askDocs.filter((d) => d.name).map((d) => `${d.name}（${d.status === 'asked' ? '相談済み' : '相談したい'}）${d.q ? ' 質問：' + d.q : ''}${d.a ? ' 答え：' + d.a : ''}`).join('、')}` : ''}${c.summary ? `｜概要：${c.summary}` : ''}${perioCalc(c.perio).stage ? `｜歯周炎 ステージ${perioCalc(c.perio).stage}・グレード${perioCalc(c.perio).grade || '-'}` : ''}${c.review ? `｜メモ：${c.review}` : ''}${ideasText(c)}${(c.orthoTech || []).length ? `｜矯正の方法：${c.orthoTech.join('・')}` : ''}${(c.moves || []).length ? `｜移動（${c.appliance || '装置不明'}）：${c.moves.map((m) => `${m.where || ''}${m.type} 予測${m.plan || '-'}${moveUnit(m.type)}/${m.planMonths || '-'}か月→実際${m.actual || '-'}${moveUnit(m.type)}/${m.actualMonths || '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.implants || []).length ? `｜インプラント：${c.implants.map((m) => `${m.site || ''} ${m.method || '術式不明'} 骨質${m.quality || '-'}・骨量${m.volume || '-'} 埋入トルク${m.torque || '-'}Ncm ISQ${m.isq1 || '-'}→${m.isq2 || '-'} 予測${m.planMonths || '-'}か月→実際${impActual(m) ?? '-'}か月`).join('、')}` : ''}${(c.phases || []).filter((m) => m.name && (m.planMonths || m.start)).length ? `｜段階：${c.phases.filter((m) => m.name && (m.planMonths || m.start)).map((m) => `${m.name} 見通し${m.planVisits || '-'}回/${m.planMonths || '-'}か月→実際${m.visits || '-'}回/${phMonths(m) ?? '-'}か月${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}${(c.labOrders || []).length ? `｜外注技工：${c.labOrders.map((m) => `${m.lab || '-'} ${m.item || ''}${m.units || 1}本 1本${loUnit(m) ? Math.round(loUnit(m)).toLocaleString() + '円' : '-'} 仕上がり${LO_QUALITY.find((q) => q[0] === String(m.quality))?.[1] || '-'}${m.note ? `［${m.note}］` : ''}`).join('、')}` : ''}${(c.regen || []).length ? `｜再生療法：${c.regen.map((m) => `${m.site || ''} ${m.defect || '欠損不明'}${m.furc && m.furc !== 'なし' ? `・分岐部${m.furc}` : ''} ${rgMats(m).join('+') || '材料不明'} ${rgText(m)}${(m.causes || []).length ? `（原因：${m.causes.join('・')}）` : ''}${m.why ? `［考察：${m.why}］` : ''}`).join('、')}` : ''}`;
 }
 function bigAskPrompt() {
   const rows = S.bigcases.filter((c) => c.status === 'done').map(bigRow);
@@ -7896,6 +7898,7 @@ function openBigCase(id) {
         <div class="row"><button type="button" class="btn sub grow" id="bg-copy">① 頼む文章をコピー</button><button type="button" class="btn grow" id="bg-paste">② 貼り付ける</button></div>
       </div>
       ${caseSummaryHTML(c)}
+      ${ideasHTML(c)}
       <h3>種類（いくつでも選べます）</h3>${multiHTML('bgkind', BIG_KINDS, bigKinds(c))}
       <h3>状態</h3>${choicesHTML('bgst', BIG_STATUS, c.status)}
       ${c.src ? `<div class="card" style="background:#eef6f1"><h2>📄 説明資料から</h2><p class="small"><b>${esc(c.srcTitle || '')}</b></p>${c.plan ? `<p class="small">${esc(c.plan).replace(/\n/g, '<br>')}</p>` : ''}${c.check ? `<p class="small" style="color:#b5602f">⚠ ${esc(c.check)}</p>` : ''}</div>` : ''}
@@ -7951,6 +7954,7 @@ function openBigCase(id) {
       $$('[data-bgd]', sheet).forEach((i) => (c[i.dataset.bgd] = i.value));
       syncSteps(c, sheet);
       syncPerio(c, sheet);
+      syncIdeas(c, sheet);
       if ($('[data-mr]', sheet)) c.mri = readMriExams(sheet, c.mri);
       syncItems(c, sheet, 'insItems');
       syncItems(c, sheet, 'mats');
@@ -8106,6 +8110,7 @@ function openBigCase(id) {
     $$('[data-fm]', sheet).forEach((el) => (el.oninput = refreshPh));
     bindSteps(c, sheet, sync, redraw, recalc);
     bindPerio(c, sheet, sync, redraw);
+    bindIdeas(c, sheet, sync, redraw);
     $('#ad-add', sheet).onclick = () => (sync(), (c.askDocs = [...(c.askDocs || []), { name: '', status: 'want' }]), redraw());
     $$('[data-addel]', sheet).forEach((b) => (b.onclick = () => (sync(), c.askDocs.splice(Number(b.dataset.addel), 1), redraw())));
     (c.askDocs || []).forEach((_, i) => bindChoices(sheet, 'ads' + i, () => {}));
@@ -9907,4 +9912,126 @@ function askDocsHTML(c) {
       )
       .join('')}
     <button type="button" class="btn ghost sm" id="ad-add" style="margin-top:4px">＋ 先生を足す</button></div>`;
+}
+
+
+/* ---------- 大型症例：アイディア・試してみたいこと → 実際どうだったか・次どうするか ---------- */
+const IDEA_ST = [['idea', '💡 試したい'], ['tried', '🧪 試した'], ['skip', '⏸ やめた']];
+const IDEA_RES = [['good', '👍 よかった'], ['ok', '🙂 まあまあ'], ['bad', '👎 いまいち']];
+const ideaLabel = (list, v) => list.find((x) => x[0] === v)?.[1] || '';
+function ideasText(c) {
+  const list = (c.ideas || []).filter((d) => d.text);
+  if (!list.length) return '';
+  return `｜試したいこと・試したこと：${list.map((d) => `${d.text}（${ideaLabel(IDEA_ST, d.status || 'idea')}${d.result ? '・' + ideaLabel(IDEA_RES, d.result) : ''}）${d.how ? ' 実際：' + d.how : ''}${d.next ? ' 次：' + d.next : ''}`).join('、')}`;
+}
+function ideasHTML(c) {
+  const list = c.ideas || [];
+  return `<div class="card idea-card"><h2>💡 アイディア・試してみたいこと ${list.length ? `<span class="small muted">${list.filter((d) => d.status === 'tried').length}/${list.length} 試した</span>` : ''}</h2>
+    ${list.length ? '' : '<p class="muted small" style="margin:0 0 6px">この症例で試してみたい術式・材料・説明の仕方・段取りなどを書いておきます。試したら「実際どうだったか」「次どうするか」を残すと、次の症例に生かせます。</p>'}
+    ${list
+      .map((d, i) => `<div class="idea-row st-${d.status || 'idea'}">
+        <div class="row" style="justify-content:space-between;align-items:center"><span class="small"><b>${i + 1}.</b></span><span class="row" style="gap:4px">${voiceBtn('id-t' + i)}<button type="button" class="btn ghost sm" data-iddel="${i}">✕</button></span></div>
+        <textarea id="id-t${i}" data-id="${i}-text" rows="2" placeholder="試してみたいこと（例：CTGを〇〇の方法でやってみる）">${esc(d.text || '')}</textarea>
+        <div style="margin-top:4px">${choicesHTML('idst' + i, IDEA_ST, d.status || 'idea')}</div>
+        <div class="idea-fb" data-idfb="${i}"${d.status === 'tried' ? '' : ' hidden'}>
+          <div class="row small" style="gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">試した日 <input type="date" data-id="${i}-date" value="${esc(d.date || '')}"></div>
+          <div style="margin-top:4px">${choicesHTML('idres' + i, IDEA_RES, d.result || null)}</div>
+          <label class="field" style="margin:6px 0 0"><span class="row" style="justify-content:space-between;align-items:center">実際どうだったか ${voiceBtn('id-h' + i)}</span><textarea id="id-h${i}" data-id="${i}-how" rows="2">${esc(d.how || '')}</textarea></label>
+          <label class="field" style="margin:6px 0 0"><span class="row" style="justify-content:space-between;align-items:center">次どうするか ${voiceBtn('id-n' + i)}</span><textarea id="id-n${i}" data-id="${i}-next" rows="2">${esc(d.next || '')}</textarea></label>
+        </div>
+        <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn ghost sm" data-idask="${i}">🤖 Claudeに意見をもらう（文章をコピー）</button><button type="button" class="btn ghost sm" data-idpaste="${i}">📋 返事を貼り付ける</button></div>
+        ${d.advice ? `<div class="idea-adv small"><b>Claudeの意見：</b><br>${esc(d.advice).replace(/\n/g, '<br>')}</div>` : ''}
+      </div>`)
+      .join('')}
+    <button type="button" class="btn sub sm" id="id-add" style="margin-top:8px">＋ アイディアを足す</button>
+  </div>`;
+}
+function syncIdeas(c, sheet) {
+  (c.ideas || []).forEach((d, i) => {
+    const g = (k) => $(`[data-id="${i}-${k}"]`, sheet);
+    if (!g('text')) return;
+    d.text = g('text').value.trim();
+    d.status = picked(sheet, 'idst' + i) || d.status || 'idea';
+    d.result = picked(sheet, 'idres' + i) || '';
+    d.date = g('date').value;
+    d.how = g('how').value.trim();
+    d.next = g('next').value.trim();
+  });
+}
+function ideaPrompt(c, d) {
+  const tried = d.status === 'tried';
+  const others = S.bigcases
+    .flatMap((x) => (x.ideas || []).filter((y) => y !== d && y.status === 'tried' && y.text).map((y) => `・${y.text}（${ideaLabel(IDEA_RES, y.result) || '結果未記入'}）${y.how ? ' 実際：' + y.how : ''}${y.next ? ' 次：' + y.next : ''}`))
+    .slice(-15);
+  return `歯科医院の院長です。大型症例で${tried ? '試したこと' : '試してみたいアイディア'}について、率直な意見をください。同調だけでなく、根拠のある指摘やリスクもお願いします。患者さんが特定できる情報は入れていません。
+
+■ 症例
+${bigRow(c)}
+
+■ ${tried ? '試したこと' : '試してみたいこと'}
+${d.text}
+${tried ? `結果：${ideaLabel(IDEA_RES, d.result) || '未記入'}\n実際どうだったか：${d.how || '未記入'}\n次どうするか（自分の案）：${d.next || '未記入'}\n` : ''}${others.length ? `\n■ ほかの症例で試したこと（参考）\n${others.join('\n')}\n` : ''}
+■ お願い
+${tried ? '1. うまくいった・いかなかった理由の見立て\n2. 次に同じことをするときの具体的な改善点（3つまで）\n3. 次に記録しておくとよい数値や写真' : '1. このアイディアのよい点とリスク\n2. 試すなら、どの順番・どんな条件で行うか\n3. 結果を判断するために、何を記録しておくとよいか'}
+最後に「まとめ」として、要点を3行以内で書いてください（アプリに貼り付けます）。`;
+}
+function bindIdeas(c, sheet, sync, redraw) {
+  $('#id-add', sheet).onclick = () => (sync(), (c.ideas = [...(c.ideas || []), { id: uid(), text: '', status: 'idea', created: Date.now() }]), redraw());
+  $$('[data-iddel]', sheet).forEach((b) => (b.onclick = () => {
+    if (!confirm('このアイディアを消しますか？')) return;
+    sync();
+    c.ideas.splice(Number(b.dataset.iddel), 1);
+    redraw();
+  }));
+  (c.ideas || []).forEach((d, i) => {
+    bindChoices(sheet, 'idst' + i, (v) => {
+      const fb = $(`[data-idfb="${i}"]`, sheet);
+      if (fb) fb.hidden = v !== 'tried';
+      const dt = $(`[data-id="${i}-date"]`, sheet);
+      if (v === 'tried' && dt && !dt.value) dt.value = today();
+    });
+    bindChoices(sheet, 'idres' + i, () => {});
+  });
+  $$('[data-idask]', sheet).forEach((b) => (b.onclick = async () => {
+    sync();
+    const d = c.ideas[Number(b.dataset.idask)];
+    if (!d.text) return toast('先に「試してみたいこと」を書いてください');
+    try {
+      await navigator.clipboard.writeText(ideaPrompt(c, d));
+      toast('コピーしました。Claudeのアプリに貼り付けて送ってください', 3500);
+    } catch {
+      toast('コピーできませんでした');
+    }
+  }));
+  $$('[data-idpaste]', sheet).forEach((b) => (b.onclick = async () => {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {}
+    if (!text || !text.trim()) text = prompt('Claudeの返事（まとめの3行など）を貼り付けてください') || '';
+    if (!text.trim()) return;
+    sync();
+    const m = text.match(/まとめ[^\n]*\n([\s\S]+)$/);
+    c.ideas[Number(b.dataset.idpaste)].advice = (m ? m[1] : text).trim().slice(0, 1500);
+    redraw();
+    toast('入れました（保存を押すと残ります）');
+  }));
+}
+// 全症例の「試したこと」をまとめて見返す（大型症例の一覧の下）
+function ideaStatsHTML() {
+  const all = S.bigcases.flatMap((c) => (c.ideas || []).filter((d) => d.text).map((d) => ({ c, d })));
+  if (!all.length) return '';
+  const tried = all.filter((x) => x.d.status === 'tried');
+  const want = all.filter((x) => (x.d.status || 'idea') === 'idea');
+  const n = (k) => tried.filter((x) => x.d.result === k).length;
+  return `<div class="card"><h2>💡 アイディアと試したこと</h2>
+    <p class="small" style="margin:2px 0 6px">試したい ${want.length}件 ・ 試した ${tried.length}件（👍${n('good')} 🙂${n('ok')} 👎${n('bad')}）</p>
+    ${tried
+      .slice()
+      .sort((a, b) => String(b.d.date || '').localeCompare(String(a.d.date || '')))
+      .slice(0, 10)
+      .map((x) => `<div class="idea-sum" data-big="${x.c.id}"><b>${ideaLabel(IDEA_RES, x.d.result).split(' ')[0] || '🧪'} ${esc(x.d.text)}</b> <span class="muted small">${esc(kindLabel(x.c))}${x.c.mark ? ' ' + esc(x.c.mark) : ''}</span>${x.d.how ? `<div class="small">実際：${esc(x.d.how)}</div>` : ''}${x.d.next ? `<div class="small">→ 次：${esc(x.d.next)}</div>` : ''}</div>`)
+      .join('')}
+    ${want.length ? `<p class="small muted" style="margin:6px 0 0">まだ試していないこと：${want.slice(0, 8).map((x) => esc(x.d.text)).join('、')}${want.length > 8 ? ' …' : ''}</p>` : ''}
+  </div>`;
 }
