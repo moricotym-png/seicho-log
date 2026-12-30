@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 114; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 115; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -3991,7 +3991,7 @@ function openTreatmentMenu() {
 /* ========== 仕事（相談・院内技工） ========== */
 let workTab = 'consult';
 function renderWork(v) {
-  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['consult', '相談'], ['lab', '院内技工'], ['clinic', '臨床ノート'], ['papers', '文献'], ['blog', 'ブログ'], ['chores', '雑務'], ['tools', '道具'], ['mri', 'MRI'], ['biz', '経営']], workTab)}</div><div id="work-body"></div>`;
+  v.innerHTML = `<div class="subtabs">${choicesHTML('work', [['consult', '相談'], ['lab', '院内技工'], ['clinic', '臨床ノート'], ['papers', '文献'], ['blog', 'ブログ'], ['chores', '雑務'], ['tools', '道具'], ['biz', '経営']], workTab)}</div><div id="work-body"></div>`;
   bindChoices(v, 'work', (x) => {
     workTab = x || workTab;
     render();
@@ -4004,7 +4004,6 @@ function renderWork(v) {
   else if (workTab === 'blog') renderBlog(body);
   else if (workTab === 'biz') renderBiz(body);
   else if (workTab === 'tools') renderTools(body);
-  else if (workTab === 'mri') renderMri(body);
   else renderConsult(body);
 }
 
@@ -9884,77 +9883,10 @@ function readMriExams(sheet, old = []) {
 const piperTxt = (e) => `右 ${e.R?.piper || '-'}・左 ${e.L?.piper || '-'}`;
 function mriCardHTML(c) {
   const list = c.mri || [];
-  return `<details class="card"${list.length ? ' open' : ''}><summary><h2 style="display:inline">🧲 顎関節MRI（パイパー分類）</h2> <span class="small">${list.length ? `${list.length}回・最新 ${piperTxt(list[list.length - 1])}` : ''}</span></summary>
+  return `<details class="card"${list.length ? ' open' : ''}><summary><h2 style="display:inline">🧲 顎関節MRI（撮った症例だけ）</h2> <span class="small">${list.length ? `${list.length}回・最新 ${piperTxt(list[list.length - 1])}` : ''}</span></summary>
     <p class="muted small" style="margin:6px 0">撮るたびに1回分を足します。初診と円板整位後などを並べると変化がわかります。</p>
     ${mriExamsHTML(list)}
     <button type="button" class="btn sub sm" id="mr-add" style="margin-top:8px">＋ MRIを足す</button></details>`;
-}
-// 仕事 → MRI タブ：大型症例のMRIと、MRIだけの記録をまとめて見る
-function mriEntries() {
-  const a = S.bigcases.filter((c) => (c.mri || []).length).map((c) => ({ kind: 'case', id: c.id, mark: c.mark, title: kindLabel(c), exams: c.mri }));
-  const b = S.mris.map((m) => ({ kind: 'solo', id: m.id, mark: m.mark, title: m.title || 'MRIのみ', exams: m.exams || [] }));
-  return [...a, ...b].sort((x, y) => (y.exams[y.exams.length - 1]?.date || '').localeCompare(x.exams[x.exams.length - 1]?.date || ''));
-}
-function renderMri(v) {
-  const es = mriEntries();
-  const first = {};
-  const last = {};
-  for (const e of es) {
-    const f = e.exams[0];
-    const l = e.exams[e.exams.length - 1];
-    for (const sd of ['R', 'L']) {
-      if (f?.[sd]?.piper) first[f[sd].piper] = (first[f[sd].piper] || 0) + 1;
-      if (e.exams.length > 1 && l?.[sd]?.piper) last[l[sd].piper] = (last[l[sd].piper] || 0) + 1;
-    }
-  }
-  const row = (o) => PIPER.map(([k]) => `<td>${o[k] || ''}</td>`).join('');
-  v.innerHTML = `<div class="card"><h2>🧲 顎関節MRI <span class="small">${es.length}人</span></h2>
-    <p class="muted small" style="margin:0 0 8px">名前は入れず、目印（カルテ番号など）で記録します。大型症例の中で入れたMRIもここに並びます。</p>
-    ${Object.keys(first).length ? `<div class="yr-scroll"><table class="biz-t"><tr><th>パイパー</th>${PIPER.map(([k]) => `<th>${k}</th>`).join('')}</tr><tr><td>初回（関節）</td>${row(first)}</tr>${Object.keys(last).length ? `<tr><td>最新（2回以上）</td>${row(last)}</tr>` : ''}</table></div>` : ''}
-    ${es.map((e) => `<div class="list-item" data-mri="${e.kind}:${e.id}"><div class="row" style="justify-content:space-between"><b>${e.kind === 'case' ? '📁 ' : ''}${esc(e.title)}${e.mark ? ` <span class="muted">${esc(e.mark)}</span>` : ''}</b><span class="small">${e.exams.length}回</span></div>
-      <div class="meta">${e.exams.map((x) => `${x.date ? jpDate(x.date) : ''}${x.label ? ' ' + esc(x.label) : ''}：${piperTxt(x)}`).join(' → ')}</div></div>`).join('') || '<p class="muted">まだありません</p>'}
-    <button class="btn sub wide" id="mri-add" style="margin-top:8px">＋ MRIを記録（大型症例でない人）</button></div>`;
-  $('#mri-add', v).onclick = () => openMri(null);
-  $$('[data-mri]', v).forEach((el) => (el.onclick = () => {
-    const [k, id] = el.dataset.mri.split(':');
-    k === 'case' ? openBigCase(id) : openMri(id);
-  }));
-}
-function openMri(id) {
-  const old = id ? S.mris.find((m) => m.id === id) : null;
-  const m = old ? structuredClone(old) : { id: uid(), created: Date.now(), mark: '', title: '', exams: [newMriExam([])] };
-  const draw = () => {
-    const sheet = openSheet('🧲 顎関節MRI', `
-      <div class="row"><label class="field grow"><span>目印（名前は入れない）</span><input type="text" id="mri-mark" value="${esc(m.mark)}" placeholder="例：カルテ 3369"></label></div>
-      <label class="field"><span>主訴・メモ</span><input type="text" id="mri-title" value="${esc(m.title)}" placeholder="例：開口障害・右顎の痛み"></label>
-      ${mriExamsHTML(m.exams)}
-      <button type="button" class="btn sub sm" id="mr-add">＋ MRIを足す</button>
-      <div class="row" style="margin-top:12px"><button class="btn grow" id="mri-save">保存</button>${old ? '<button class="btn ghost" id="mri-del">削除</button>' : ''}</div>`);
-    const sync = () => {
-      m.mark = $('#mri-mark', sheet).value.trim();
-      m.title = $('#mri-title', sheet).value.trim();
-      m.exams = readMriExams(sheet, m.exams);
-    };
-    $('#mr-add', sheet).onclick = () => (sync(), m.exams.push(newMriExam(m.exams)), draw());
-    $$('[data-mrdel]', sheet).forEach((b) => (b.onclick = () => (sync(), m.exams.splice(Number(b.dataset.mrdel), 1), draw())));
-    $('#mri-save', sheet).onclick = async () => {
-      sync();
-      const i = S.mris.findIndex((x) => x.id === m.id);
-      i >= 0 ? (S.mris[i] = m) : S.mris.push(m);
-      await save('mris');
-      closeSheet();
-      toast('保存しました');
-      render();
-    };
-    $('#mri-del', sheet)?.addEventListener('click', async () => {
-      if (!confirm('このMRIの記録を消しますか？')) return;
-      S.mris = S.mris.filter((x) => x.id !== m.id);
-      await save('mris');
-      closeSheet();
-      render();
-    });
-  };
-  draw();
 }
 
 
