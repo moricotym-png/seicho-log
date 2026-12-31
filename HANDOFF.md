@@ -131,3 +131,4 @@ labs, labTypes, cases, notes, noteCats, chores, papers, blog, biz, bigcases, sec
 - 仕事の「MRI」タブを消し、MRIは各大型症例の中の「🧲 顎関節MRI（撮った症例だけ）」で入れる形だけにした（S.mris は前の記録のために KEYS に残す）。（版115）
 - 大型症例に「💡 アイディア・試してみたいこと」（c.ideas: text/status idea|tried|skip/date/result good|ok|bad/how/next/advice）。試したら「実際どうだったか・次どうするか」、Claudeに意見をもらう文章コピーと返事の貼り付け（まとめ部分を残す）。一覧に件数、一覧の下に全症例の試したことまとめ。Claudeへの症例文にも入る。（版116）
 - 仕事の「相談」タブを廃止（S.consults は残す、今日の画面の相談のその後の通知も止めた）。仕事のタブを使っている順（12/25のバックアップの件数）に：雑務・院内技工・経営・ブログ・臨床ノート・文献・道具。最初は雑務。（版117）
+- 縄跳び：有酸素の種類に rope（style int=休み休み/cont=続けて、du=二重跳び回数）。筋トレタブに「🪢 縄跳び n/目標回」（S.settings.ropeGoal、最初は週2回）と記録ボタン、トレーニングを始めるにもボタン。縄跳びの日は筋トレをやった日に数え（habitData）、山登りに1分ごと1m＋二重跳び10回ごと1m（climbExtra の gym）。kcal は休み休みは跳んだ時間（半分）×11.8METs、続けては8.8METs。（版118）

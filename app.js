@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 117; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 118; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -1186,6 +1186,7 @@ function renderGym(v) {
       <div class="meter-marks"><span>0</span><span>2 合格</span><span>3 良い</span><span>5 最高</span></div>
       <p class="small" style="margin:8px 0 0">${msg}</p>
     </div>
+    ${ropeWeekHTML(ws)}
     ${cardioWeekHTML(ws)}
     ${balanceHTML()}
     <div class="card">
@@ -1225,6 +1226,14 @@ function renderGym(v) {
   $('[data-skip]', v).onclick = () => openSkip(t);
   bindBalance(v);
   $('[data-cardio]', v).onclick = () => openCardio(null);
+  $('[data-rope]', v).onclick = () => openCardio(null, 'rope');
+  $('[data-ropegoal]', v).onclick = () => {
+    const n = Number(prompt('縄跳びの目標（1週間に何回）', String(ropeGoal())));
+    if (!n || n < 1) return;
+    S.settings.ropeGoal = Math.round(n);
+    save('settings');
+    render();
+  };
   $$('[data-cd]', v).forEach((el) => (el.onclick = () => openCardio(el.dataset.cd)));
   $('[data-body]', v).onclick = openBody;
   $$('[data-open]', v).forEach((el) => {
@@ -1268,9 +1277,10 @@ function prevOf(name, beforeId, date) {
 function openWorkoutStart(date) {
   const sheet = openSheet('どのメニュー？', `<div class="row">${Object.entries(TEMPLATES)
     .map(([k, t]) => `<button class="btn sub grow" data-tpl="${k}">${t.name}</button>`)
-    .join('')}</div><button class="btn wide" data-cardio2 style="margin-top:10px">🏃 有酸素（ウォーキング・ジョギング）</button>`);
+    .join('')}</div><button class="btn wide" data-cardio2 style="margin-top:10px">🏃 有酸素（ウォーキング・ジョギング）</button><button class="btn wide sub" data-rope2 style="margin-top:8px">🪢 縄跳び</button>`);
   $$('[data-tpl]', sheet).forEach((b) => (b.onclick = () => openWorkout(null, b.dataset.tpl, date)));
   $('[data-cardio2]', sheet).onclick = () => openCardio(null);
+  $('[data-rope2]', sheet).onclick = () => openCardio(null, 'rope');
 }
 
 function openWorkout(id, tplKey, date) {
@@ -1468,7 +1478,32 @@ const CARDIO = [
   ['brisk', '早歩き', 4.3],
   ['jog', 'ジョギング', 7.0],
   ['run', 'ランニング', 9.0],
+  ['rope', '縄跳び', 11.8],
 ];
+// 縄跳び：続けて跳ぶ（ゆっくり、METs 8.8）／休み休み（30秒跳ぶ・30秒休む、跳んだ時間だけ 11.8 で数える）
+const ROPE_STYLE = [['int', '休み休み（30秒跳ぶ・30秒休む）'], ['cont', '続けて跳ぶ']];
+const ropeGoal = () => Number(S.settings.ropeGoal) || 2;
+const ropeJumpMin = (c) => (c.style === 'cont' ? c.min : c.min / 2);
+function cardioKcalOf(c, kg) {
+  if (c.kind !== 'rope') return cardioKcal(c.kind, c.min, kg);
+  return c.style === 'cont' ? Math.round((8.8 - 1) * kg * (c.min / 60)) : Math.round((11.8 - 1) * kg * (ropeJumpMin(c) / 60));
+}
+// 山登りの上乗せ：縄跳び1分ごと1m（休み休みでも合計の時間で数える）＋二重跳び10回ごと1m
+const ropeClimbM = (c) => Math.round(c.min || 0) + Math.floor((Number(c.du) || 0) / 10);
+function ropeWeekHTML(ws) {
+  const list = S.cardio.filter((c) => c.kind === 'rope' && c.date >= ws && c.date <= addDays(ws, 6));
+  const days = new Set(list.map((c) => c.date)).size;
+  const goal = ropeGoal();
+  const min = list.reduce((a, c) => a + (c.min || 0), 0);
+  const du = list.reduce((a, c) => a + (Number(c.du) || 0), 0);
+  const m = list.reduce((a, c) => a + ropeClimbM(c), 0);
+  return `<div class="card${days >= goal ? ' good' : ''}">
+    <h2>🪢 縄跳び <span>${days} / ${goal}回</span></h2>
+    <div class="meter"><i style="width:${Math.min(100, (days / goal) * 100)}%"></i></div>
+    <p class="small" style="margin:6px 0 0">${days >= goal ? '今週の目標達成！' : `今週あと${goal - days}回`} ・ 合計${min}分${du ? `・二重跳び${du}回` : ''}${m ? ` ・ 山登り +${m}m` : ''}</p>
+    <div class="row" style="margin-top:8px"><button class="btn grow" data-rope>＋ 縄跳びを記録</button><button class="btn ghost sm" data-ropegoal>目標を変える</button></div>
+  </div>`;
+}
 function bodyWeight() {
   const last = [...S.body].filter((b) => b.weight).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   return last?.weight || S.settings.weight || null;
@@ -1488,14 +1523,15 @@ function cardioWeekHTML(ws) {
       <div class="stat"><div class="v">${kcal}</div><div class="l">kcal（目安）</div></div>
       <div class="stat"><div class="v">${fatGrams(kcal)}g</div><div class="l">脂肪に換算</div></div>
     </div>
-    ${recent.map((c) => `<div class="list-item" data-cd="${c.id}"><div class="row" style="justify-content:space-between"><b>${jpDate(c.date)} ${esc(CARDIO.find((x) => x[0] === c.kind)?.[1] || '')} ${c.min}分</b><span class="small">${c.kcal}kcal・脂肪${fatGrams(c.kcal)}g</span></div>
-      <div class="meta">${c.fasted ? '空腹時' : ''}${c.km ? `${c.fasted ? '・' : ''}${c.km}km` : ''}</div></div>`).join('')}
+    ${recent.map((c) => `<div class="list-item" data-cd="${c.id}"><div class="row" style="justify-content:space-between"><b>${jpDate(c.date)} ${c.kind === 'rope' ? '🪢 ' : ''}${esc(CARDIO.find((x) => x[0] === c.kind)?.[1] || '')} ${c.min}分</b><span class="small">${c.kcal}kcal・脂肪${fatGrams(c.kcal)}g</span></div>
+      <div class="meta">${[c.kind === 'rope' ? (c.style === 'cont' ? '続けて' : '休み休み') : '', c.du ? `二重跳び${c.du}回` : '', c.kind === 'rope' ? `山登り+${ropeClimbM(c)}m` : '', c.fasted ? '空腹時' : '', c.km ? `${c.km}km` : ''].filter(Boolean).join('・')}</div></div>`).join('')}
   </div>`;
 }
 
-function openCardio(id) {
+function openCardio(id, kind0) {
   const existing = id ? S.cardio.find((c) => c.id === id) : null;
-  const c = existing ? { ...existing } : { id: uid(), created: Date.now(), date: today(), kind: 'jog', min: 20, fasted: new Date().getHours() < 10, km: '' };
+  const c = existing ? { ...existing } : { id: uid(), created: Date.now(), date: today(), kind: kind0 || 'jog', min: kind0 === 'rope' ? 10 : 20, fasted: new Date().getHours() < 10, km: '' };
+  if (c.kind === 'rope' && !c.style) c.style = 'int';
   const kg0 = bodyWeight();
   const sheet = openSheet(existing ? '有酸素' : '有酸素を記録', `
     <label class="field"><span>日付</span><input type="date" id="cd-date" value="${c.date}"></label>
@@ -1503,6 +1539,11 @@ function openCardio(id) {
     <h3>時間</h3>
     <div class="row">${choicesHTML('cdmin', [5, 10, 15, 20, 30, 45, 60].map((m) => [String(m), `${m}分`]), String(c.min))}
       <input type="number" inputmode="numeric" class="num" id="cd-min" value="${c.min}"> 分</div>
+    <div id="cd-rope"${c.kind === 'rope' ? '' : ' hidden'}>
+      <h3>跳び方</h3>${choicesHTML('cdstyle', ROPE_STYLE, c.style || 'int')}
+      <p class="small muted" style="margin:4px 0 0">時間は休みも入れた合計です（30秒×10回なら10分）。</p>
+      <div class="row" style="align-items:center;gap:6px;margin-top:6px"><span>二重跳び（任意）</span><input type="number" inputmode="numeric" class="num" id="cd-du" value="${esc(c.du || '')}" placeholder="0"> 回</div>
+    </div>
     <label class="check"><input type="checkbox" id="cd-fast" ${c.fasted ? 'checked' : ''}> 空腹時（朝食の前）</label>
     <div class="row">
       <label class="field grow"><span>距離（任意）</span><input type="number" inputmode="decimal" id="cd-km" value="${esc(c.km)}" placeholder="km"></label>
@@ -1511,15 +1552,22 @@ function openCardio(id) {
     <div class="card good" id="cd-est"></div>
     <div class="row"><button class="btn grow" id="cd-save">保存</button>${existing ? '<button class="btn ghost" id="cd-del">削除</button>' : ''}</div>
     <p class="muted">消費カロリーと脂肪の量は、運動の強さ（METs）と体重から出した目安です。</p>`);
+  const cur = () => ({ kind: picked(sheet, 'cdkind') || c.kind, min: Number($('#cd-min', sheet).value) || 0, style: picked(sheet, 'cdstyle') || c.style || 'int', du: Number($('#cd-du', sheet).value) || 0 });
   const est = () => {
-    const kind = picked(sheet, 'cdkind') || c.kind;
-    const min = Number($('#cd-min', sheet).value) || 0;
+    const x = cur();
+    $('#cd-rope', sheet).hidden = x.kind !== 'rope';
     const kg = Number($('#cd-kg', sheet).value) || 0;
-    if (!kg) return ($('#cd-est', sheet).innerHTML = '<p class="small" style="margin:0">体重を入れると、消費カロリーの目安が出ます。</p>');
-    const kcal = cardioKcal(kind, min, kg);
-    $('#cd-est', sheet).innerHTML = `<b>約${kcal}kcal</b>（脂肪に換算すると約${fatGrams(kcal)}g）`;
+    const climb = x.kind === 'rope' ? `<br><span class="small">⛰ 山登り +${ropeClimbM(x)}m（1分ごと1m${x.du ? '＋二重跳び10回ごと1m' : ''}）</span>` : '';
+    if (!kg) return ($('#cd-est', sheet).innerHTML = `<p class="small" style="margin:0">体重を入れると、消費カロリーの目安が出ます。</p>${climb}`);
+    const kcal = cardioKcalOf(x, kg);
+    $('#cd-est', sheet).innerHTML = `<b>約${kcal}kcal</b>（脂肪に換算すると約${fatGrams(kcal)}g）${climb}`;
   };
-  bindChoices(sheet, 'cdkind', est);
+  bindChoices(sheet, 'cdkind', (k) => {
+    if (k === 'rope' && !existing && Number($('#cd-min', sheet).value) === 20) $('#cd-min', sheet).value = 10;
+    est();
+  });
+  bindChoices(sheet, 'cdstyle', est);
+  $('#cd-du', sheet).oninput = est;
   bindChoices(sheet, 'cdmin', (m) => {
     if (m) $('#cd-min', sheet).value = m;
     est();
@@ -1534,7 +1582,14 @@ function openCardio(id) {
     c.min = Number($('#cd-min', sheet).value) || 0;
     c.fasted = $('#cd-fast', sheet).checked;
     c.km = $('#cd-km', sheet).value;
-    c.kcal = kg ? cardioKcal(c.kind, c.min, kg) : 0;
+    if (c.kind === 'rope') {
+      c.style = picked(sheet, 'cdstyle') || c.style || 'int';
+      c.du = Number($('#cd-du', sheet).value) || 0;
+    } else {
+      delete c.style;
+      delete c.du;
+    }
+    c.kcal = kg ? cardioKcalOf(c, kg) : 0;
     if (!c.min) return toast('時間を入れてください');
     if (kg && kg !== bodyWeight()) {
       S.settings.weight = kg;
@@ -1545,7 +1600,7 @@ function openCardio(id) {
     else S.cardio.push(c);
     save('cardio');
     closeSheet();
-    toast(c.kcal ? `おつかれさまです！約${c.kcal}kcal、脂肪約${fatGrams(c.kcal)}g分です` : '記録しました');
+    toast((c.kcal ? `おつかれさまです！約${c.kcal}kcal、脂肪約${fatGrams(c.kcal)}g分です` : '記録しました') + (c.kind === 'rope' ? `（山登り +${ropeClimbM(c)}m）` : ''));
     render();
   };
   $('#cd-del', sheet)?.addEventListener('click', () => {
@@ -2770,6 +2825,7 @@ function habitData() {
   if (dr && dr.days) Object.entries(dr.days).forEach(([d, x]) => add('eng', d, Math.round((x.t || 0) / 60000)));
   S.workouts.filter((w) => !w.skipped).forEach((w) => add('gym', w.date, 1));
   Object.entries(S.days).forEach(([d, r]) => r.moves && Object.values(r.moves).some(Boolean) && !m.gym[d] && add('gym', d, 1));
+  S.cardio.filter((c) => c.kind === 'rope' && c.min).forEach((c) => !m.gym[c.date] && add('gym', c.date, 1));
   S.papers.filter((x) => x.status === 'done' && x.readOn).forEach((x) => add('paper', x.readOn, 1));
   S.papers.filter((x) => x.absOn).forEach((x) => add('paper', x.absOn, 0.001));
   const from = S.settings.habitFrom || {};
@@ -2881,6 +2937,8 @@ function climbExtra() {
     const n = Object.values(r.moves).reduce((a, v) => a + (!v ? 0 : typeof v === 'object' ? (v.done || v.reps || v.area || v.minutes ? Number(v.sets) || 1 : 0) : 1), 0);
     add('gym', d, n * CLIMB_UNIT.gym);
   });
+  // 縄跳び：1分ごと1m＋二重跳び10回ごと1m
+  S.cardio.filter((c) => c.kind === 'rope').forEach((c) => add('gym', c.date, ropeClimbM(c)));
   // 読書：メモ（ひとこと）1つごと、読み終えた本の感想
   S.readLogs.forEach((r) => !isYosho(bookOf(r.bookId)) && r.note && r.note.trim() && add('read', r.date, CLIMB_UNIT.read));
   S.books.forEach((b) => !isYosho(b) && b.review && b.review.trim() && add('read', b.doneDate, CLIMB_UNIT.read));
@@ -2987,7 +3045,7 @@ function climbHTML() {
     <p class="small" style="margin:0">${done ? `エベレストの上をさらに ${Math.floor(c.at.extra).toLocaleString()}m 積み重ねています。` : `次は「${esc(nextPt[0])}」まであと${Math.ceil(left)}m${daysLeft ? `（今のペースで約${daysLeft}日）` : ''}`}</p>
     <p class="muted" style="margin:4px 0 8px">今日 +${c.todayM}m ・ 最近の1日平均 ${Math.round(c.pace)}m ・ これまでの合計 ${Math.floor(c.total).toLocaleString()}m</p>
     <div class="peak-row">${badges}</div>
-    <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日はさらに${CLIMB_BONUS}m。そのうえ、やった分だけ上乗せ：英語10分ごとに1m、筋トレ1セットごとに1m、読書のメモ・文献のコメント1つごとに2m。</p>
+    <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日はさらに${CLIMB_BONUS}m。そのうえ、やった分だけ上乗せ：英語10分ごとに1m、筋トレ1セットごとに1m、縄跳び1分ごとに1m（二重跳びは10回ごとにさらに1m）、読書のメモ・文献のコメント1つごとに2m。</p>
   </div>`;
 }
 // 今日の画面：ひとこと＋着いた地点のお祝い
