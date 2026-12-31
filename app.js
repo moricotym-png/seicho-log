@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 118; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 119; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -1229,8 +1229,9 @@ function renderGym(v) {
   $('[data-rope]', v).onclick = () => openCardio(null, 'rope');
   $('[data-ropegoal]', v).onclick = () => {
     const n = Number(prompt('縄跳びの目標（1週間に何回）', String(ropeGoal())));
-    if (!n || n < 1) return;
-    S.settings.ropeGoal = Math.round(n);
+    if (n >= 1) S.settings.ropeGoal = Math.round(n);
+    const g = Number(prompt('二重跳び 連続の目標（回）', String(duGoal())));
+    if (g >= 1) S.settings.duGoal = Math.round(g);
     save('settings');
     render();
   };
@@ -1490,6 +1491,30 @@ function cardioKcalOf(c, kg) {
 }
 // 山登りの上乗せ：縄跳び1分ごと1m（休み休みでも合計の時間で数える）＋二重跳び10回ごと1m
 const ropeClimbM = (c) => Math.round(c.min || 0) + Math.floor((Number(c.du) || 0) / 10);
+// 二重跳びの連続の最高記録（c.duBest）。目標は S.settings.duGoal（最初は50回）
+const duGoal = () => Number(S.settings.duGoal) || 50;
+function duBestInfo() {
+  const list = S.cardio.filter((c) => c.kind === 'rope' && Number(c.duBest) > 0).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.created - b.created));
+  let best = 0;
+  const ups = []; // 記録を更新した日
+  list.forEach((c) => {
+    if (Number(c.duBest) > best) {
+      best = Number(c.duBest);
+      ups.push({ date: c.date, n: best });
+    }
+  });
+  return { best, ups, last: list[list.length - 1] };
+}
+function duBestHTML() {
+  const { best, ups, last } = duBestInfo();
+  const goal = duGoal();
+  const pct = Math.min(100, Math.round((best / goal) * 100));
+  return `<div class="du-best">
+    <div class="row" style="justify-content:space-between;align-items:baseline"><b>🏆 二重跳び 連続の最高</b><span><b class="du-n">${best}</b>回 / ${goal}回</span></div>
+    <div class="meter"><i style="width:${pct}%"></i></div>
+    <p class="small" style="margin:4px 0 0">${best >= goal ? '🎉 目標達成！' : `達成率 <b>${pct}%</b> ・ あと${goal - best}回`}${last && Number(last.duBest) < best ? ` ・ 前回 ${last.duBest}回` : ''}${ups.length > 1 ? ` ・ 更新 ${ups.slice(-4).map((u) => `${Number(u.date.slice(5, 7))}/${Number(u.date.slice(8))} ${u.n}回`).join(' → ')}` : ''}</p>
+  </div>`;
+}
 function ropeWeekHTML(ws) {
   const list = S.cardio.filter((c) => c.kind === 'rope' && c.date >= ws && c.date <= addDays(ws, 6));
   const days = new Set(list.map((c) => c.date)).size;
@@ -1501,6 +1526,7 @@ function ropeWeekHTML(ws) {
     <h2>🪢 縄跳び <span>${days} / ${goal}回</span></h2>
     <div class="meter"><i style="width:${Math.min(100, (days / goal) * 100)}%"></i></div>
     <p class="small" style="margin:6px 0 0">${days >= goal ? '今週の目標達成！' : `今週あと${goal - days}回`} ・ 合計${min}分${du ? `・二重跳び${du}回` : ''}${m ? ` ・ 山登り +${m}m` : ''}</p>
+    ${duBestHTML()}
     <div class="row" style="margin-top:8px"><button class="btn grow" data-rope>＋ 縄跳びを記録</button><button class="btn ghost sm" data-ropegoal>目標を変える</button></div>
   </div>`;
 }
@@ -1524,7 +1550,7 @@ function cardioWeekHTML(ws) {
       <div class="stat"><div class="v">${fatGrams(kcal)}g</div><div class="l">脂肪に換算</div></div>
     </div>
     ${recent.map((c) => `<div class="list-item" data-cd="${c.id}"><div class="row" style="justify-content:space-between"><b>${jpDate(c.date)} ${c.kind === 'rope' ? '🪢 ' : ''}${esc(CARDIO.find((x) => x[0] === c.kind)?.[1] || '')} ${c.min}分</b><span class="small">${c.kcal}kcal・脂肪${fatGrams(c.kcal)}g</span></div>
-      <div class="meta">${[c.kind === 'rope' ? (c.style === 'cont' ? '続けて' : '休み休み') : '', c.du ? `二重跳び${c.du}回` : '', c.kind === 'rope' ? `山登り+${ropeClimbM(c)}m` : '', c.fasted ? '空腹時' : '', c.km ? `${c.km}km` : ''].filter(Boolean).join('・')}</div></div>`).join('')}
+      <div class="meta">${[c.kind === 'rope' ? (c.style === 'cont' ? '続けて' : '休み休み') : '', c.du ? `二重跳び${c.du}回` : '', c.duBest ? `連続${c.duBest}回` : '', c.kind === 'rope' ? `山登り+${ropeClimbM(c)}m` : '', c.fasted ? '空腹時' : '', c.km ? `${c.km}km` : ''].filter(Boolean).join('・')}</div></div>`).join('')}
   </div>`;
 }
 
@@ -1542,7 +1568,9 @@ function openCardio(id, kind0) {
     <div id="cd-rope"${c.kind === 'rope' ? '' : ' hidden'}>
       <h3>跳び方</h3>${choicesHTML('cdstyle', ROPE_STYLE, c.style || 'int')}
       <p class="small muted" style="margin:4px 0 0">時間は休みも入れた合計です（30秒×10回なら10分）。</p>
-      <div class="row" style="align-items:center;gap:6px;margin-top:6px"><span>二重跳び（任意）</span><input type="number" inputmode="numeric" class="num" id="cd-du" value="${esc(c.du || '')}" placeholder="0"> 回</div>
+      <div class="row" style="align-items:center;gap:6px;margin-top:6px"><span>二重跳び 合計（任意）</span><input type="number" inputmode="numeric" class="num" id="cd-du" value="${esc(c.du || '')}" placeholder="0"> 回</div>
+      <div class="row" style="align-items:center;gap:6px;margin-top:6px"><span>🏆 二重跳び 連続で何回跳べた？（いちばんよかった1本）</span><input type="number" inputmode="numeric" class="num" id="cd-dub" value="${esc(c.duBest || '')}" placeholder="0"> 回</div>
+      <p class="small muted" style="margin:2px 0 0" id="cd-dubinfo"></p>
     </div>
     <label class="check"><input type="checkbox" id="cd-fast" ${c.fasted ? 'checked' : ''}> 空腹時（朝食の前）</label>
     <div class="row">
@@ -1568,6 +1596,13 @@ function openCardio(id, kind0) {
   });
   bindChoices(sheet, 'cdstyle', est);
   $('#cd-du', sheet).oninput = est;
+  const prevBest = Math.max(0, ...S.cardio.filter((x) => x.kind === 'rope' && x.id !== c.id).map((x) => Number(x.duBest) || 0));
+  const dubInfo = () => {
+    const n = Number($('#cd-dub', sheet).value) || 0;
+    $('#cd-dubinfo', sheet).textContent = `これまでの最高 ${prevBest}回 ・ 目標 ${duGoal()}回${n ? `（達成率 ${Math.min(100, Math.round((n / duGoal()) * 100))}%${n > prevBest ? ' 🎉 最高記録の更新！' : ''}）` : ''}`;
+  };
+  $('#cd-dub', sheet).oninput = dubInfo;
+  dubInfo();
   bindChoices(sheet, 'cdmin', (m) => {
     if (m) $('#cd-min', sheet).value = m;
     est();
@@ -1585,9 +1620,12 @@ function openCardio(id, kind0) {
     if (c.kind === 'rope') {
       c.style = picked(sheet, 'cdstyle') || c.style || 'int';
       c.du = Number($('#cd-du', sheet).value) || 0;
+      c.duBest = Number($('#cd-dub', sheet).value) || 0;
+      if (c.duBest > c.du) c.du = c.duBest;
     } else {
       delete c.style;
       delete c.du;
+      delete c.duBest;
     }
     c.kcal = kg ? cardioKcalOf(c, kg) : 0;
     if (!c.min) return toast('時間を入れてください');
@@ -1600,7 +1638,8 @@ function openCardio(id, kind0) {
     else S.cardio.push(c);
     save('cardio');
     closeSheet();
-    toast((c.kcal ? `おつかれさまです！約${c.kcal}kcal、脂肪約${fatGrams(c.kcal)}g分です` : '記録しました') + (c.kind === 'rope' ? `（山登り +${ropeClimbM(c)}m）` : ''));
+    if (c.kind === 'rope' && c.duBest > prevBest) toast(`🎉 二重跳び ${c.duBest}回！最高記録の更新です（目標${duGoal()}回の${Math.min(100, Math.round((c.duBest / duGoal()) * 100))}%）`, 4000);
+    else toast((c.kcal ? `おつかれさまです！約${c.kcal}kcal、脂肪約${fatGrams(c.kcal)}g分です` : '記録しました') + (c.kind === 'rope' ? `（山登り +${ropeClimbM(c)}m）` : ''));
     render();
   };
   $('#cd-del', sheet)?.addEventListener('click', () => {
