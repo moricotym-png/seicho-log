@@ -443,3 +443,30 @@ details.card > summary { cursor: pointer; list-style: none; }
 .du-best .du-n { font-size: 22px; }
 
 .hb-btn.off { opacity: .55; border-style: dashed; }
+
+/* 山登りのお祝い */
+.climb-party-ov { position: fixed; inset: 0; z-index: 9999; background: rgba(10, 30, 40, .72); display: flex; align-items: center; justify-content: center; overflow: hidden; animation: cp-fade .3s ease; }
+.climb-party-ov.top { background: radial-gradient(circle at 50% 40%, rgba(242, 182, 50, .55), rgba(10, 30, 40, .85)); }
+.cp-box { position: relative; z-index: 2; background: #fff; border-radius: 20px; padding: 22px 18px; width: min(86vw, 380px); text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.35); animation: cp-pop .55s cubic-bezier(.2, 1.6, .4, 1); }
+.cp-big { font-size: 64px; line-height: 1; animation: cp-bounce 1.2s ease-in-out infinite; }
+.cp-title { font-size: 28px; font-weight: 900; margin: 10px 0 4px; color: #1f4a3f; }
+.climb-party-ov.top .cp-title { font-size: 32px; color: #c0392b; }
+.cp-sub { font-size: 15px; color: #555; }
+.cp-line { font-size: 14px; margin: 8px 0 0; }
+.cp-conf i { position: absolute; top: -20px; width: 9px; height: 14px; border-radius: 2px; animation-name: cp-fall; animation-timing-function: linear; animation-iteration-count: 2; }
+@keyframes cp-fall { to { top: 105%; transform: rotate(720deg) translateX(40px); } }
+@keyframes cp-pop { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes cp-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+@keyframes cp-fade { from { opacity: 0; } to { opacity: 1; } }
+/* これまでの記録 */
+.ch-head, .ch-row { display: grid; grid-template-columns: 5.5em 1fr 4em; gap: 6px; align-items: center; padding: 5px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+.ch-head { font-size: 12px; color: #888; }
+.ch-row.top { background: rgba(242, 182, 50, .15); font-weight: 700; }
+.ch-n small { margin-left: 6px; color: #888; font-weight: 400; }
+.ch-g { text-align: right; color: #666; }
+.ch-bars { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding-top: 14px; }
+.ch-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; position: relative; }
+.ch-col i { display: block; width: 100%; background: #9cc5b5; border-radius: 3px 3px 0 0; min-height: 1px; }
+.ch-col.now i { background: #f2b632; }
+.ch-col em { font-size: 10px; font-style: normal; color: #555; }
+.ch-col span { font-size: 9px; color: #888; margin-top: 2px; }

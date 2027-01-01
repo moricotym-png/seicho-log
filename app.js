@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 122; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 123; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -348,6 +348,7 @@ $$('.tabs button').forEach((b) =>
 function render() {
   const v = $('#view');
   ({ today: renderToday, drink: renderDrink, gym: renderGym, learn: renderLearn, consult: renderWork, review: renderReview })[tab](v);
+  setTimeout(climbCelebrate, 300);
 }
 
 /* ========== 今日 ========== */
@@ -3196,6 +3197,7 @@ function climbHTML() {
     <p class="small" style="margin:0">${done ? `エベレストの上をさらに ${Math.floor(c.at.extra).toLocaleString()}m 積み重ねています。` : `次は「${esc(nextPt[0])}」まであと${Math.ceil(left)}m${daysLeft ? `（今のペースで約${daysLeft}日）` : ''}`}</p>
     <p class="muted" style="margin:4px 0 8px">今日 +${c.todayM}m ・ 最近の1日平均 ${Math.round(c.pace)}m ・ これまでの合計 ${Math.floor(c.total).toLocaleString()}m</p>
     <div class="peak-row">${badges}</div>
+    <button class="btn ghost sm wide" data-climbhist style="margin-top:8px">📈 これまでの記録とペース</button>
     <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日はさらに${CLIMB_BONUS}m（休みの日は文献なしでOK：英語・筋トレ・読書の3つで、文献の${CLIMB_PER}mとボーナスももらえます）。そのうえ、やった分だけ上乗せ：英語10分ごとに1m、筋トレ1セットごとに1m、縄跳び1分ごとに1m（二重跳びは10回ごとにさらに1m）、読書のメモ・文献のコメント1つごとに2m。</p>
   </div>`;
 }
@@ -3234,6 +3236,7 @@ function climbTodayHTML() {
     ${mountainSVG(pk, e)}
     <p class="small" style="margin:6px 0 8px">${nextPt ? `次は「${esc(nextPt[0])}」まであと${Math.ceil(nextPt[1] - e)}m` : 'エベレストの上をさらに積み重ね中'}・今日 +${c.todayM}m${left === 0 ? (off ? `（休みの日の3つ全部！ボーナス+${CLIMB_BONUS + (m.paper[t] > 0 ? 0 : CLIMB_PER)}m）` : '（4つ全部！ボーナス+' + CLIMB_BONUS + 'm）') : anyDone ? `（あと${left}つで${off ? '休みの日の満点' : '4つ全部のボーナス'}）` : ''}</p>
     <div class="hb-btns">${btns}</div>
+    <button class="btn ghost sm wide" data-climbhist style="margin-top:8px">📈 これまでの記録とペース</button>
   </div>`;
 }
 // 今日の画面の4つのボタン
@@ -10249,4 +10252,151 @@ function ideaStatsHTML() {
       .join('')}
     ${want.length ? `<p class="small muted" style="margin:6px 0 0">まだ試していないこと：${want.slice(0, 8).map((x) => esc(x.d.text)).join('、')}${want.length > 8 ? ' …' : ''}</p>` : ''}
   </div>`;
+}
+
+
+/* ---------- 山登り：地点・登頂の派手なお祝いと、これまでの記録・ペース ---------- */
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-climbhist]');
+  if (b) openClimbHistory();
+});
+// まだお祝いしていない地点（S.settings.climbSeen）。初めてのときは、昨日・今日より前の地点はお祝い済みにしておく
+function climbCelebrate() {
+  if ($('.climb-party-ov') || $('.sheet')) return;
+  let c;
+  try {
+    c = climbInfo();
+  } catch (e) {
+    return;
+  }
+  const y = addDays(today(), -1);
+  if (!S.settings.climbSeen) {
+    S.settings.climbSeen = Object.entries(c.reached).filter(([, d]) => d < y).map(([k]) => k);
+    save('settings');
+  }
+  const seen = new Set(S.settings.climbSeen);
+  const fresh = Object.entries(c.reached).filter(([k]) => !seen.has(k)).map(([k, d]) => [...k.split('-').map(Number), d, k]);
+  if (!fresh.length) return;
+  const tops = fresh.filter(([a, b]) => b === PEAKS[a].pts.length - 1);
+  const main = tops.length ? tops[tops.length - 1] : fresh[fresh.length - 1];
+  const [a, b] = main;
+  const P = PEAKS[a];
+  const top = b === P.pts.length - 1;
+  const next = top ? PEAKS[a + 1] : null;
+  const nextPt = top ? next?.pts.find((x) => x[1] > 0) : P.pts[b + 1];
+  const days = climbDays();
+  const start = days[0]?.[0];
+  const others = fresh.filter((x) => x !== main);
+  const ov = document.createElement('div');
+  ov.className = 'climb-party-ov' + (top ? ' top' : '');
+  const colors = ['#f2b632', '#e4572e', '#29a0b1', '#7b4fb0', '#2f8f5e', '#ff7eb6', '#ffffff'];
+  const conf = Array.from({ length: top ? 90 : 50 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${colors[i % colors.length]};animation-delay:${(Math.random() * 1.2).toFixed(2)}s;animation-duration:${(2.2 + Math.random() * 1.8).toFixed(2)}s;transform:rotate(${Math.floor(Math.random() * 360)}deg)"></i>`).join('');
+  ov.innerHTML = `<div class="cp-conf">${conf}</div>
+    <div class="cp-box">
+      <div class="cp-big">${top ? '🏔️🎉' : '🚩'}</div>
+      <div class="cp-title">${top ? `${esc(P.name)} 登頂！` : `${esc(P.pts[b][0])} に到着！`}</div>
+      <div class="cp-sub">${esc(P.name)}（${esc(P.area)}）${top ? ` ${P.h.toLocaleString()}mの頂上` : ` 標高 ${P.pts[b][1].toLocaleString()}m`}</div>
+      ${start ? `<p class="cp-line">登り始めて${daysBetween(start, main[2]) + 1}日目 ・ これまでの合計 ${Math.floor(c.total).toLocaleString()}m</p>` : ''}
+      ${others.length ? `<p class="cp-line">ほかにも：${others.map(([x, y2]) => `${esc(PEAKS[x].name)}・${esc(PEAKS[x].pts[y2][0])}`).join('、')}</p>` : ''}
+      ${top && next ? `<p class="cp-line">次は <b>${esc(next.name)}</b>（${esc(next.area)}・${next.h.toLocaleString()}m）に挑戦！</p>` : !top && nextPt ? `<p class="cp-line">次は「${esc(nextPt[0])}」（${nextPt[1].toLocaleString()}m）まで、あと${Math.ceil(nextPt[1] - c.at.e)}m</p>` : top && !next ? '<p class="cp-line">全山制覇！おめでとうございます！</p>' : ''}
+      <div class="row" style="gap:8px;justify-content:center;margin-top:14px"><button class="btn" data-cpok>やった！</button><button class="btn ghost" data-cphist>記録とペースを見る</button></div>
+    </div>`;
+  document.body.appendChild(ov);
+  try {
+    navigator.vibrate?.(top ? [120, 60, 120, 60, 300] : [100, 50, 150]);
+  } catch (e) {}
+  const close = () => {
+    S.settings.climbSeen = [...new Set([...S.settings.climbSeen, ...fresh.map((x) => x[3])])];
+    save('settings');
+    ov.remove();
+  };
+  $('[data-cpok]', ov).onclick = close;
+  $('[data-cphist]', ov).onclick = () => {
+    close();
+    openClimbHistory();
+  };
+}
+function openClimbHistory() {
+  const c = climbInfo();
+  const days = climbDays();
+  const t = today();
+  const sum = (n) => days.slice(-n).reduce((a, x) => a + x[1], 0);
+  const avg = (n) => sum(n) / Math.max(1, Math.min(n, days.length));
+  const all = days.length ? c.total / days.length : 0;
+  const { i, e, done } = c.at;
+  const pk = PEAKS[i];
+  const nextPt = pk.pts.find((x) => x[1] > e);
+  const pace = avg(14);
+  const eta = (m) => (pace > 0 ? addDays(t, Math.ceil(m / pace)) : null);
+  const etaTxt = (m) => {
+    const d = eta(m);
+    return d ? `${Math.ceil(m / pace)}日後（${d.slice(0, 4) !== t.slice(0, 4) ? `${d.slice(0, 4)}年` : ''}${jpDate(d)}ごろ）` : '—';
+  };
+  // 通った地点の一覧（新しい順）と、前の地点から何日かかったか
+  const marks = marksUpTo(Infinity).filter(([a, b]) => c.reached[`${a}-${b}`]);
+  const start = days[0]?.[0];
+  const rows = marks.map(([a, b], k) => {
+    const d = c.reached[`${a}-${b}`];
+    const prev = k ? c.reached[`${marks[k - 1][0]}-${marks[k - 1][1]}`] : start;
+    const top = b === PEAKS[a].pts.length - 1;
+    return `<div class="ch-row${top ? ' top' : ''}"><span class="ch-d">${jpDate(d)}</span><span class="ch-n">${top ? '🏔️ ' : '🚩 '}${esc(PEAKS[a].name)}・${esc(PEAKS[a].pts[b][0])}<small>${PEAKS[a].pts[b][1].toLocaleString()}m</small></span><span class="ch-g">${prev ? `${daysBetween(prev, d)}日` : ''}</span></div>`;
+  }).reverse();
+  // 週ごとの高さ（直近12週、月曜はじまり）
+  const wk = (d) => addDays(d, -((parseYmd(d).getDay() + 6) % 7));
+  const w0 = wk(t);
+  const weeks = Array.from({ length: 12 }, (_, k) => addDays(w0, -7 * (11 - k)));
+  const wm = Object.fromEntries(weeks.map((w) => [w, 0]));
+  days.forEach(([d, m]) => {
+    const w = wk(d);
+    if (w in wm) wm[w] += m;
+  });
+  const wmax = Math.max(1, ...Object.values(wm));
+  // 月ごとの合計
+  const mon = {};
+  days.forEach(([d, m]) => (mon[d.slice(0, 7)] = (mon[d.slice(0, 7)] || 0) + m));
+  const best = days.reduce((a, x) => (x[1] > (a?.[1] || 0) ? x : a), null);
+  // 続けて登った日数
+  let run = 0;
+  for (let k = days.length - 1; k >= 0; k--) {
+    if (days[k][1] > 0) run++;
+    else if (k === days.length - 1) continue;
+    else break;
+  }
+  const trend = avg(7) > avg(30) * 1.1 ? '📈 最近ペースが上がっています' : avg(7) < avg(30) * 0.9 ? '📉 最近ペースが落ちています' : '➡️ いつものペースです';
+  openSheet('⛰ これまでの記録とペース', `
+    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+      <div class="stat"><div class="v">${Math.floor(c.total).toLocaleString()}m</div><div class="l">合計</div></div>
+      <div class="stat"><div class="v">${days.length}日</div><div class="l">登り始めて</div></div>
+      <div class="stat"><div class="v">${run}日</div><div class="l">続けて登っている</div></div>
+    </div>
+    <div class="card">
+      <h2>ペース（1日あたり）</h2>
+      <div class="stats" style="grid-template-columns:repeat(4,1fr)">
+        <div class="stat"><div class="v">${Math.round(avg(7))}m</div><div class="l">最近7日</div></div>
+        <div class="stat"><div class="v">${Math.round(avg(14))}m</div><div class="l">14日</div></div>
+        <div class="stat"><div class="v">${Math.round(avg(30))}m</div><div class="l">30日</div></div>
+        <div class="stat"><div class="v">${Math.round(all)}m</div><div class="l">全体</div></div>
+      </div>
+      <p class="small" style="margin:6px 0 0">${trend}${best ? ` ・ いちばん登った日：${jpDate(best[0])} +${best[1]}m` : ''}</p>
+    </div>
+    <div class="card">
+      <h2>このペース（14日平均）だと</h2>
+      ${done ? '<p class="small">全山制覇しています！</p>' : `
+      ${nextPt ? `<p class="small" style="margin:2px 0">🚩 次の「${esc(nextPt[0])}」まであと${Math.ceil(nextPt[1] - e)}m → <b>${etaTxt(nextPt[1] - e)}</b></p>` : ''}
+      <p class="small" style="margin:2px 0">🏔️ ${esc(pk.name)}の山頂まであと${Math.ceil(pk.h - e)}m → <b>${etaTxt(pk.h - e)}</b></p>
+      ${PEAKS.slice(i + 1, i + 3).map((x, k) => { const m = pk.h - e + PEAKS.slice(i + 1, i + 2 + k).reduce((a2, y2) => a2 + y2.h, 0); return `<p class="small muted" style="margin:2px 0">⛰ ${esc(x.name)}（${x.h.toLocaleString()}m）の山頂 → ${etaTxt(m)}</p>`; }).join('')}`}
+    </div>
+    <div class="card">
+      <h2>週ごとに登った高さ</h2>
+      <div class="ch-bars">${weeks.map((w) => `<div class="ch-col${w === w0 ? ' now' : ''}"><em>${wm[w] || ''}</em><i style="height:${Math.round((wm[w] / wmax) * 100)}%"></i><span>${Number(w.slice(5, 7))}/${Number(w.slice(8))}</span></div>`).join('')}</div>
+    </div>
+    <div class="card">
+      <h2>通った地点</h2>
+      ${rows.length ? `<div class="ch-head"><span>着いた日</span><span>地点</span><span>かかった日数</span></div>${rows.join('')}` : '<p class="small muted">まだ最初の地点に着いていません。</p>'}
+      ${start ? `<p class="small muted" style="margin:6px 0 0">登り始め：${jpDate(start)}</p>` : ''}
+    </div>
+    <div class="card">
+      <h2>月ごとの合計</h2>
+      ${Object.entries(mon).reverse().slice(0, 12).map(([k, m]) => `<div class="row" style="justify-content:space-between;padding:3px 0;border-bottom:1px solid #eee"><span>${Number(k.slice(0, 4))}年${Number(k.slice(5))}月</span><b>+${m.toLocaleString()}m</b></div>`).join('')}
+    </div>`);
 }
