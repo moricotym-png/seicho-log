@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 121; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 122; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -618,14 +618,50 @@ function renderToday(v) {
   );
 }
 
+/* ---------- 祝日・年末年始 ---------- */
+// 国民の祝日（振替休日・国民の休日を含む）。春分・秋分は計算式で出す。
+const _hol = {};
+function jpHolidays(y) {
+  if (_hol[y]) return _hol[y];
+  const pad = (n) => String(n).padStart(2, '0');
+  const k = (m, d) => `${y}-${pad(m)}-${pad(d)}`;
+  const nthMon = (m, n) => {
+    const w = new Date(y, m - 1, 1).getDay();
+    return k(m, 1 + ((8 - w) % 7) + (n - 1) * 7);
+  };
+  const q = Math.floor((y - 1980) / 4);
+  const spring = Math.floor(20.8431 + 0.242194 * (y - 1980) - q);
+  const autumn = Math.floor(23.2488 + 0.242194 * (y - 1980) - q);
+  const set = new Set([k(1, 1), nthMon(1, 2), k(2, 11), k(2, 23), k(3, spring), k(4, 29), k(5, 3), k(5, 4), k(5, 5), nthMon(7, 3), k(8, 11), nthMon(9, 3), k(9, autumn), nthMon(10, 2), k(11, 3), k(11, 23)]);
+  // 国民の休日：祝日にはさまれた平日
+  [...set].forEach((d) => {
+    const mid = addDays(d, 1);
+    if (!set.has(mid) && set.has(addDays(d, 2)) && parseYmd(mid).getDay() !== 0) set.add(mid);
+  });
+  // 振替休日：日曜の祝日の次の、祝日でない日
+  [...set].sort().forEach((d) => {
+    if (parseYmd(d).getDay() !== 0) return;
+    let x = addDays(d, 1);
+    while (set.has(x)) x = addDays(x, 1);
+    set.add(x);
+  });
+  return (_hol[y] = set);
+}
+// 年末年始のお休み（12/29〜1/3）
+const isNewYearOff = (date) => { const md = date.slice(5); return md >= '12-29' || md <= '01-03'; };
+const holidayName = (date) => (isNewYearOff(date) ? '年末年始' : jpHolidays(Number(date.slice(0, 4))).has(date) ? '祝日' : '');
+
 /* ---------- カルテ ---------- */
 // 診療した日に、その日のうちにカルテを書き終えたか。遅れたら何日後だったかを残す。
+// 休みの日（診療日の曜日でない日・祝日・年末年始）はカルテのチェックを出さない。診療した日は「この日は診療した」で変えられる。
 function isClinicDay(date) {
   const d = S.days[date];
   if (d?.chartOff) return false;
   if (d?.chartOn) return true;
+  if (holidayName(date)) return false;
   return (S.settings.clinicDays || []).includes(parseYmd(date).getDay());
 }
+const isOffDay = (date) => !isClinicDay(date);
 const chartDelay = (date) => (S.days[date]?.chartDone ? daysBetween(date, S.days[date].chartDone) : null);
 // 書き終えていない診療日（カルテのチェックを使い始めた日以降、直近14日）
 function chartPending() {
@@ -658,7 +694,7 @@ function chartCardHTML(date) {
   if (date > today()) return '';
   const d = S.days[date] || {};
   if (!isClinicDay(date)) {
-    return `<div class="card"><h2>🗂 カルテ <span class="muted small">休診日</span></h2>
+    return `<div class="card"><h2>🗂 カルテ <span class="muted small">休み${holidayName(date) ? `（${holidayName(date)}）` : ''}</span></h2>
       <button class="btn ghost sm" data-charton="${date}">この日は診療した</button></div>`;
   }
   if (d.chartDone) {
@@ -668,7 +704,7 @@ function chartCardHTML(date) {
   }
   const n = daysBetween(date, today());
   return `<div class="card"><h2>🗂 カルテ ${n ? `<span style="color:var(--warn)">${n}日たっています</span>` : ''}</h2>
-    <div class="row"><button class="btn grow" data-chartdone="${date}">この日のカルテを書き終えた</button><button class="btn ghost sm" data-chartoff="${date}">休診日</button></div></div>`;
+    <div class="row"><button class="btn grow" data-chartdone="${date}">この日のカルテを書き終えた</button><button class="btn ghost sm" data-chartoff="${date}">休みの日</button></div></div>`;
 }
 function chartWeekStatHTML(days) {
   const t = today();
@@ -3022,6 +3058,16 @@ const PEAKS = [
 ];
 const CLIMB_PER = 8;
 const CLIMB_BONUS = 4;
+// 休みの日は文献なしでOK：英語・筋トレ・読書の3つで「全部」。文献の分（8m）もボーナスと一緒にもらえる
+const OFF_NEED = ['eng', 'gym', 'read'];
+function climbDayM(d, m, ex) {
+  const did = (k) => m[k][d] > 0;
+  const n = HABITS.filter((h) => did(h.k)).length;
+  const off = isOffDay(d);
+  const all = off ? OFF_NEED.every(did) : n === 4;
+  const gift = off && all && !did('paper') ? CLIMB_PER : 0; // 休みの日に文献をしなくても満点
+  return n * CLIMB_PER + (all ? CLIMB_BONUS : 0) + gift + HABITS.reduce((a, h) => a + (did(h.k) ? ex[h.k][d] || 0 : 0), 0);
+}
 // 日付ごとの登った高さ
 // やった分だけ上乗せ：英語10分ごと1m、筋トレ1セットごと1m、読書・文献はコメント1つごと2m
 const CLIMB_UNIT = { eng: 1, gym: 1, read: 2, paper: 2 };
@@ -3065,8 +3111,7 @@ function climbDays() {
   const t = today();
   const out = [];
   for (let d = start; d <= t; d = addDays(d, 1)) {
-    const n = HABITS.filter((h) => m[h.k][d] > 0).length;
-    out.push([d, n * CLIMB_PER + (n === 4 ? CLIMB_BONUS : 0) + HABITS.reduce((a, h) => a + (m[h.k][d] > 0 ? ex[h.k][d] || 0 : 0), 0)]);
+    out.push([d, climbDayM(d, m, ex)]);
   }
   return out;
 }
@@ -3151,7 +3196,7 @@ function climbHTML() {
     <p class="small" style="margin:0">${done ? `エベレストの上をさらに ${Math.floor(c.at.extra).toLocaleString()}m 積み重ねています。` : `次は「${esc(nextPt[0])}」まであと${Math.ceil(left)}m${daysLeft ? `（今のペースで約${daysLeft}日）` : ''}`}</p>
     <p class="muted" style="margin:4px 0 8px">今日 +${c.todayM}m ・ 最近の1日平均 ${Math.round(c.pace)}m ・ これまでの合計 ${Math.floor(c.total).toLocaleString()}m</p>
     <div class="peak-row">${badges}</div>
-    <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日はさらに${CLIMB_BONUS}m。そのうえ、やった分だけ上乗せ：英語10分ごとに1m、筋トレ1セットごとに1m、縄跳び1分ごとに1m（二重跳びは10回ごとにさらに1m）、読書のメモ・文献のコメント1つごとに2m。</p>
+    <p class="muted" style="margin:6px 0 0">英語・筋トレ・文献・読書を1つやった日は${CLIMB_PER}m、4つ全部の日はさらに${CLIMB_BONUS}m（休みの日は文献なしでOK：英語・筋トレ・読書の3つで、文献の${CLIMB_PER}mとボーナスももらえます）。そのうえ、やった分だけ上乗せ：英語10分ごとに1m、筋トレ1セットごとに1m、縄跳び1分ごとに1m（二重跳びは10回ごとにさらに1m）、読書のメモ・文献のコメント1つごとに2m。</p>
   </div>`;
 }
 // 今日の画面：ひとこと＋着いた地点のお祝い
@@ -3174,15 +3219,20 @@ function climbTodayHTML() {
   const nextPt = pk.pts.find((x) => x[1] > e);
   const m = habitData();
   const ex = climbExtra();
+  const off = isOffDay(t);
   const btns = HABITS.map((h) => {
     const on = m[h.k][t] > 0;
-    return `<button class="hb-btn${on ? ' on' : ''}" data-hbgo="${h.k}" style="--hc:${h.color}"><b>${on ? '✓' : '＋'}</b>${h.name}<small>${on ? `今日 +${CLIMB_PER + (ex[h.k][t] || 0)}m` : `記録して+${CLIMB_PER}m〜`}</small></button>`;
+    const free = off && h.k === 'paper' && !on;
+    return `<button class="hb-btn${on ? ' on' : ''}${free ? ' off' : ''}" data-hbgo="${h.k}" style="--hc:${h.color}"><b>${on ? '✓' : free ? '休' : '＋'}</b>${h.name}<small>${on ? `今日 +${CLIMB_PER + (ex[h.k][t] || 0)}m` : free ? '休みの日はなしでOK' : `記録して+${CLIMB_PER}m〜`}</small></button>`;
   }).join('');
-  const n = HABITS.filter((h) => m[h.k][t] > 0).length;
+  const need = off ? OFF_NEED : HABITS.map((h) => h.k);
+  const left = need.filter((k) => !(m[k][t] > 0)).length;
+  const anyDone = HABITS.some((h) => m[h.k][t] > 0);
   return `${party}<div class="card climb-top">
     <h2>⛰ ${done ? '全山制覇！' : `${pk.name}に挑戦中`} <span class="muted">${Math.floor(e).toLocaleString()}m / ${pk.h.toLocaleString()}m</span></h2>
+    ${off ? `<p class="small" style="margin:0 0 4px">🌴 今日は休みの日${holidayName(t) ? `（${holidayName(t)}）` : ''}：英語・筋トレ・読書の3つで満点です</p>` : ''}
     ${mountainSVG(pk, e)}
-    <p class="small" style="margin:6px 0 8px">${nextPt ? `次は「${esc(nextPt[0])}」まであと${Math.ceil(nextPt[1] - e)}m` : 'エベレストの上をさらに積み重ね中'}・今日 +${c.todayM}m${n === 4 ? '（4つ全部！ボーナス+' + CLIMB_BONUS + 'm）' : n ? `（あと${4 - n}つで4つ全部のボーナス）` : ''}</p>
+    <p class="small" style="margin:6px 0 8px">${nextPt ? `次は「${esc(nextPt[0])}」まであと${Math.ceil(nextPt[1] - e)}m` : 'エベレストの上をさらに積み重ね中'}・今日 +${c.todayM}m${left === 0 ? (off ? `（休みの日の3つ全部！ボーナス+${CLIMB_BONUS + (m.paper[t] > 0 ? 0 : CLIMB_PER)}m）` : '（4つ全部！ボーナス+' + CLIMB_BONUS + 'm）') : anyDone ? `（あと${left}つで${off ? '休みの日の満点' : '4つ全部のボーナス'}）` : ''}</p>
     <div class="hb-btns">${btns}</div>
   </div>`;
 }
