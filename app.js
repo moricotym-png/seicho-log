@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 120; // sw.js の CACHE の番号とそろえる
+const APP_VERSION = 121; // sw.js の CACHE の番号とそろえる
 // 成長ログ（第1段階）
 // 記録はすべてこのスマホの中（IndexedDB）に保存する。外には送らない。
 
@@ -1486,9 +1486,26 @@ const CARDIO = [
 const ROPE_TYPES = [['vinyl', 'ビニール'], ['cord', '縄']];
 const ropeTypeLabel = (k) => ROPE_TYPES.find((x) => x[0] === k)?.[1] || '';
 const lastRopeType = () => [...S.cardio].filter((c) => c.kind === 'rope' && c.rope).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.created - a.created))[0]?.rope || 'vinyl';
-const ROPE_STYLE = [['int', '休み休み（30秒跳ぶ・30秒休む）'], ['cont', '続けて跳ぶ']];
+const ROPE_STYLE = [['int', '休み休み'], ['cont', '続けて跳ぶ']];
 const ropeGoal = () => Number(S.settings.ropeGoal) || 2;
-const ropeJumpMin = (c) => (c.style === 'cont' ? c.min : c.min / 2);
+const ropeJumpMin = (c) => (c.jumpSec ? c.jumpSec / 60 : c.style === 'cont' ? c.min : c.min / 2);
+// 回数だけのときの、跳んだ秒数の目安（1分に120回＝1秒に2回）
+const ROPE_PER_SEC = 2;
+// 跳び方の中身 → 跳んだ回数・跳んだ秒数・休みも入れた合計秒数
+function ropeSetCalc(x) {
+  if (x.style === 'cont') {
+    const reps = Number(x.cReps) || 0, sec = Number(x.cSec) || (reps ? Math.round(reps / ROPE_PER_SEC) : 0);
+    return { reps, jumpSec: sec, totalSec: sec };
+  }
+  const v = Number(x.sVal) || 0, rest = Number(x.sRest) || 0, n = Number(x.sN) || 0;
+  if (!v || !n) return { reps: 0, jumpSec: 0, totalSec: 0 };
+  const one = x.sUnit === 'sec' ? v : Math.round(v / ROPE_PER_SEC);
+  return { reps: x.sUnit === 'sec' ? 0 : v * n, jumpSec: one * n, totalSec: one * n + rest * Math.max(0, n - 1) };
+}
+function ropeSetText(c) {
+  if (c.style === 'cont') return c.cReps || c.cSec ? `続けて ${[c.cReps ? `${c.cReps}回` : '', c.cSec ? secLabel(c.cSec) : ''].filter(Boolean).join('・')}` : '続けて';
+  return c.sVal && c.sN ? `${c.sVal}${c.sUnit === 'sec' ? '秒' : '回'}跳ぶ・${c.sRest || 0}秒休み×${c.sN}本` : '休み休み';
+}
 function cardioKcalOf(c, kg) {
   if (c.kind !== 'rope') return cardioKcal(c.kind, c.min, kg);
   return c.style === 'cont' ? Math.round((8.8 - 1) * kg * (c.min / 60)) : Math.round((11.8 - 1) * kg * (ropeJumpMin(c) / 60));
@@ -1555,7 +1572,7 @@ function cardioWeekHTML(ws) {
       <div class="stat"><div class="v">${fatGrams(kcal)}g</div><div class="l">脂肪に換算</div></div>
     </div>
     ${recent.map((c) => `<div class="list-item" data-cd="${c.id}"><div class="row" style="justify-content:space-between"><b>${jpDate(c.date)} ${c.kind === 'rope' ? '🪢 ' : ''}${esc(CARDIO.find((x) => x[0] === c.kind)?.[1] || '')} ${c.min}分</b><span class="small">${c.kcal}kcal・脂肪${fatGrams(c.kcal)}g</span></div>
-      <div class="meta">${[c.kind === 'rope' && c.rope ? ropeTypeLabel(c.rope) : '', c.kind === 'rope' ? (c.style === 'cont' ? '続けて' : '休み休み') : '', c.du ? `二重跳び${c.du}回` : '', c.duBest ? `連続${c.duBest}回` : '', c.kind === 'rope' ? `山登り+${ropeClimbM(c)}m` : '', c.fasted ? '空腹時' : '', c.km ? `${c.km}km` : ''].filter(Boolean).join('・')}</div></div>`).join('')}
+      <div class="meta">${[c.kind === 'rope' && c.rope ? ropeTypeLabel(c.rope) : '', c.kind === 'rope' ? ropeSetText(c) : '', c.reps && c.style !== 'cont' ? `計${c.reps}回` : '', c.du ? `二重跳び${c.du}回` : '', c.duBest ? `連続${c.duBest}回` : '', c.kind === 'rope' ? `山登り+${ropeClimbM(c)}m` : '', c.fasted ? '空腹時' : '', c.km ? `${c.km}km` : ''].filter(Boolean).join('・')}</div></div>`).join('')}
   </div>`;
 }
 
@@ -1567,13 +1584,23 @@ function openCardio(id, kind0) {
   const sheet = openSheet(existing ? '有酸素' : '有酸素を記録', `
     <label class="field"><span>日付</span><input type="date" id="cd-date" value="${c.date}"></label>
     <h3>種類</h3>${choicesHTML('cdkind', CARDIO.map(([k, l]) => [k, l]), c.kind)}
-    <h3>時間</h3>
-    <div class="row">${choicesHTML('cdmin', [5, 10, 15, 20, 30, 45, 60].map((m) => [String(m), `${m}分`]), String(c.min))}
-      <input type="number" inputmode="numeric" class="num" id="cd-min" value="${c.min}"> 分</div>
     <div id="cd-rope"${c.kind === 'rope' ? '' : ' hidden'}>
       <h3>縄跳びの種類</h3>${choicesHTML('cdrope', ROPE_TYPES, c.rope || lastRopeType())}
       <h3>跳び方</h3>${choicesHTML('cdstyle', ROPE_STYLE, c.style || 'int')}
-      <p class="small muted" style="margin:4px 0 0">時間は休みも入れた合計です（30秒×10回なら10分）。</p>
+      <div id="cd-sint" class="rope-set"${c.style === 'cont' ? ' hidden' : ''}>
+        <div class="row" style="align-items:center;gap:6px;flex-wrap:wrap">1本 <input type="number" inputmode="numeric" class="num" id="cd-sval" value="${esc(c.sVal || '')}" placeholder="30">${choicesHTML('cdsunit', [['rep', '回'], ['sec', '秒']], c.sUnit || 'rep')} 跳ぶ</div>
+        <div class="row" style="align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px">休み <input type="number" inputmode="numeric" class="num" id="cd-srest" value="${esc(c.sRest ?? 30)}"> 秒 × <input type="number" inputmode="numeric" class="num" id="cd-sn" value="${esc(c.sN || '')}" placeholder="5"> 本</div>
+      </div>
+      <div id="cd-scont" class="rope-set"${c.style === 'cont' ? '' : ' hidden'}>
+        <div class="row" style="align-items:center;gap:6px;flex-wrap:wrap"><input type="number" inputmode="numeric" class="num" id="cd-creps" value="${esc(c.cReps || '')}" placeholder="0"> 回 ・ <input type="number" inputmode="numeric" class="num" id="cd-csec" value="${esc(c.cSec || '')}" placeholder="0"> 秒 <span class="small muted">（わかる方だけでOK）</span></div>
+      </div>
+      <p class="small" id="cd-ssum" style="margin:6px 0 0"></p>
+    </div>
+    <h3>時間</h3>
+    <div class="row">${choicesHTML('cdmin', [5, 10, 15, 20, 30, 45, 60].map((m) => [String(m), `${m}分`]), String(c.min))}
+      <input type="number" inputmode="numeric" class="num" id="cd-min" value="${c.min}"> 分</div>
+    <div id="cd-rope2"${c.kind === 'rope' ? '' : ' hidden'}>
+      <p class="small muted" style="margin:4px 0 0">時間は休みも入れた合計です。上の本数などを入れると自動で入ります。</p>
       <div class="row" style="align-items:center;gap:6px;margin-top:6px"><span>二重跳び 合計（任意）</span><input type="number" inputmode="numeric" class="num" id="cd-du" value="${esc(c.du || '')}" placeholder="0"> 回</div>
       <div class="row" style="align-items:center;gap:6px;margin-top:6px"><span>🏆 二重跳び 連続で何回跳べた？（いちばんよかった1本）</span><input type="number" inputmode="numeric" class="num" id="cd-dub" value="${esc(c.duBest || '')}" placeholder="0"> 回</div>
       <p class="small muted" style="margin:2px 0 0" id="cd-dubinfo"></p>
@@ -1586,10 +1613,25 @@ function openCardio(id, kind0) {
     <div class="card good" id="cd-est"></div>
     <div class="row"><button class="btn grow" id="cd-save">保存</button>${existing ? '<button class="btn ghost" id="cd-del">削除</button>' : ''}</div>
     <p class="muted">消費カロリーと脂肪の量は、運動の強さ（METs）と体重から出した目安です。</p>`);
-  const cur = () => ({ kind: picked(sheet, 'cdkind') || c.kind, min: Number($('#cd-min', sheet).value) || 0, style: picked(sheet, 'cdstyle') || c.style || 'int', du: Number($('#cd-du', sheet).value) || 0 });
+  const setIn = () => ({ style: picked(sheet, 'cdstyle') || c.style || 'int', sVal: Number($('#cd-sval', sheet).value) || 0, sUnit: picked(sheet, 'cdsunit') || 'rep', sRest: Number($('#cd-srest', sheet).value) || 0, sN: Number($('#cd-sn', sheet).value) || 0, cReps: Number($('#cd-creps', sheet).value) || 0, cSec: Number($('#cd-csec', sheet).value) || 0 });
+  const onSet = (auto) => {
+    const x = setIn();
+    $('#cd-sint', sheet).hidden = x.style === 'cont';
+    $('#cd-scont', sheet).hidden = x.style !== 'cont';
+    const r = ropeSetCalc(x);
+    $('#cd-ssum', sheet).innerHTML = r.totalSec ? `跳んだ ${r.reps ? `<b>${r.reps}回</b>・` : ''}${secLabel(r.jumpSec)}${x.style === 'cont' ? '' : `（休みも入れて ${secLabel(r.totalSec)}）`}${r.reps && !(x.style === 'cont' ? x.cSec : x.sUnit === 'sec') ? '<span class="muted">　※秒は1秒2回の目安</span>' : ''}` : '';
+    if (auto && r.totalSec) {
+      const m = Math.max(1, Math.round(r.totalSec / 60));
+      $('#cd-min', sheet).value = m;
+      $$('[data-choice="cdmin"] .choice', sheet).forEach((b) => b.classList.toggle('on', b.dataset.v === String(m)));
+    }
+    est();
+  };
+  const cur = () => ({ kind: picked(sheet, 'cdkind') || c.kind, min: Number($('#cd-min', sheet).value) || 0, style: picked(sheet, 'cdstyle') || c.style || 'int', jumpSec: ropeSetCalc(setIn()).jumpSec, du: Number($('#cd-du', sheet).value) || 0 });
   const est = () => {
     const x = cur();
     $('#cd-rope', sheet).hidden = x.kind !== 'rope';
+    $('#cd-rope2', sheet).hidden = x.kind !== 'rope';
     const kg = Number($('#cd-kg', sheet).value) || 0;
     const climb = x.kind === 'rope' ? `<br><span class="small">⛰ 山登り +${ropeClimbM(x)}m（1分ごと1m${x.du ? '＋二重跳び10回ごと1m' : ''}）</span>` : '';
     if (!kg) return ($('#cd-est', sheet).innerHTML = `<p class="small" style="margin:0">体重を入れると、消費カロリーの目安が出ます。</p>${climb}`);
@@ -1600,7 +1642,10 @@ function openCardio(id, kind0) {
     if (k === 'rope' && !existing && Number($('#cd-min', sheet).value) === 20) $('#cd-min', sheet).value = 10;
     est();
   });
-  bindChoices(sheet, 'cdstyle', est);
+  bindChoices(sheet, 'cdstyle', () => onSet(true));
+  bindChoices(sheet, 'cdsunit', () => onSet(true));
+  ['#cd-sval', '#cd-srest', '#cd-sn', '#cd-creps', '#cd-csec'].forEach((q) => ($(q, sheet).oninput = () => onSet(true)));
+  onSet(false);
   $('#cd-du', sheet).oninput = est;
   const prevBest = Math.max(0, ...S.cardio.filter((x) => x.kind === 'rope' && x.id !== c.id).map((x) => Number(x.duBest) || 0));
   const typeBest = (k) => Math.max(0, ...S.cardio.filter((x) => x.kind === 'rope' && x.id !== c.id && x.rope === k).map((x) => Number(x.duBest) || 0));
@@ -1632,6 +1677,15 @@ function openCardio(id, kind0) {
       c.du = Number($('#cd-du', sheet).value) || 0;
       c.duBest = Number($('#cd-dub', sheet).value) || 0;
       c.rope = picked(sheet, 'cdrope') || c.rope || lastRopeType();
+      const x = setIn();
+      ['sVal', 'sUnit', 'sRest', 'sN', 'cReps', 'cSec'].forEach((k) => delete c[k]);
+      if (c.style === 'cont') Object.assign(c, x.cReps ? { cReps: x.cReps } : {}, x.cSec ? { cSec: x.cSec } : {});
+      else if (x.sVal && x.sN) Object.assign(c, { sVal: x.sVal, sUnit: x.sUnit, sRest: x.sRest, sN: x.sN });
+      const r = ropeSetCalc({ ...x, style: c.style });
+      if (r.jumpSec) c.jumpSec = r.jumpSec;
+      else delete c.jumpSec;
+      if (r.reps) c.reps = r.reps;
+      else delete c.reps;
       if (c.duBest > c.du) c.du = c.duBest;
     } else {
       delete c.style;
